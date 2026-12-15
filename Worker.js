@@ -956,12 +956,18 @@ function buildMessage(data, channel) {
 // PRICE IMAGE SVG
 // ============================================================
 
-// Builds an SVG table of the same prices as the message.
-// src/image.js rasterizes it to PNG with resvg-wasm. Emoji
-// are omitted (no emoji font in the renderer); direction is
-// shown with colored triangles instead. Name, price and
-// change are separate columns so RTL/LTR text never mixes
-// inside one element.
+// Builds a modern SVG card of the same prices as the message.
+// src/image.js rasterizes it to PNG with resvg-wasm using the
+// Vazirmatn font. Emoji are omitted (no emoji font in the
+// renderer); direction is shown with colored pill badges.
+// Name, price and change are separate columns so RTL/LTR
+// text never mixes inside one element.
+const SECTION_ACCENTS = {
+  currency: "#34d399",
+  gold: "#fbbf24",
+  cryptocurrency: "#a78bfa",
+};
+
 export function buildPriceImageSvg(data, channel) {
   const indexed = {
     gold: bySymbol(data.gold),
@@ -970,9 +976,14 @@ export function buildPriceImageSvg(data, channel) {
   };
 
   const width = 1080;
-  const rowHeight = 48;
-  const parts = [];
-  let y = 0;
+  const margin = 56;
+  const cardWidth = width - margin * 2;
+  const rowHeight = 52;
+  const cardHeader = 84;
+  const cardPadding = 20;
+  const cardGap = 30;
+  const headerHeight = 252;
+  const footerHeight = 132;
 
   const sections = [];
 
@@ -993,72 +1004,97 @@ export function buildPriceImageSvg(data, channel) {
     }
   }
 
-  const headerHeight = 190;
-  const footerHeight = 120;
-  const sectionHeight = (rows) => 78 + rows.length * rowHeight;
+  const cardHeight = (rows) =>
+    cardHeader + rows.length * rowHeight + cardPadding;
   const height =
     headerHeight +
     sections.reduce(
-      (sum, { rows }) => sum + sectionHeight(rows),
+      (sum, { rows }) => sum + cardHeight(rows),
       0
     ) +
+    cardGap * Math.max(sections.length - 1, 0) +
     footerHeight;
 
-  parts.push(
+  const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">` +
-      `<stop offset="0" stop-color="#0a1128"/>` +
-      `<stop offset="1" stop-color="#12264f"/></linearGradient></defs>`,
-    `<rect width="${width}" height="${height}" fill="url(#bg)"/>`
-  );
+    `<defs>` +
+      `<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">` +
+      `<stop offset="0" stop-color="#070d1f"/>` +
+      `<stop offset="0.55" stop-color="#0b1633"/>` +
+      `<stop offset="1" stop-color="#101d42"/></linearGradient>` +
+      `<radialGradient id="glowGold" cx="0.5" cy="0.5" r="0.5">` +
+      `<stop offset="0" stop-color="#f59e0b" stop-opacity="0.28"/>` +
+      `<stop offset="1" stop-color="#f59e0b" stop-opacity="0"/></radialGradient>` +
+      `<radialGradient id="glowBlue" cx="0.5" cy="0.5" r="0.5">` +
+      `<stop offset="0" stop-color="#3b82f6" stop-opacity="0.30"/>` +
+      `<stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></radialGradient>` +
+      `<linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">` +
+      `<stop offset="0" stop-color="#fde68a"/>` +
+      `<stop offset="1" stop-color="#f59e0b"/></linearGradient>` +
+      `</defs>`,
+    `<rect width="${width}" height="${height}" fill="url(#bg)"/>`,
+    `<circle cx="980" cy="60" r="430" fill="url(#glowGold)"/>`,
+    `<circle cx="40" cy="${height - 120}" r="460" fill="url(#glowBlue)"/>`,
+  ];
 
-  // Header
-  y = 92;
+  // Header: logo mark, title, live pill, date.
   parts.push(
-    text(width / 2, y, "قیمت لحظه‌ای بازار", {
-      size: 58,
-      weight: "bold",
+    `<rect x="${width - margin - 92}" y="64" width="92" height="92" rx="26" fill="url(#gold)"/>`,
+    `<polyline points="${width - margin - 72},128 ${width - margin - 48},104 ${width - margin - 34},116 ${width - margin - 16},86" fill="none" stroke="#111827" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>`,
+    text(width - margin - 116, 118, "قیمت لحظه‌ای بازار", {
+      size: 56,
+      weight: "800",
       fill: "#ffffff",
+      anchor: "end",
+      rtl: true,
+    }),
+    text(width - margin - 116, 166, iranTime(), {
+      size: 29,
+      fill: "#8ea2c9",
+      anchor: "end",
+    }),
+    `<rect x="${margin}" y="78" width="148" height="52" rx="26" fill="#22c55e" fill-opacity="0.14" stroke="#22c55e" stroke-opacity="0.45"/>`,
+    `<circle cx="${margin + 34}" cy="104" r="8" fill="#22c55e"/>`,
+    text(margin + 92, 115, "زنده", {
+      size: 28,
+      weight: "bold",
+      fill: "#4ade80",
       anchor: "middle",
       rtl: true,
     })
   );
-  y += 56;
-  parts.push(
-    text(width / 2, y, iranTime(), {
-      size: 30,
-      fill: "#94a3b8",
-      anchor: "middle",
-    })
-  );
-  y += 42;
+
+  let y = headerHeight;
 
   for (const { section, rows } of sections) {
+    const accent =
+      SECTION_ACCENTS[section.source] || "#fbbf24";
     const title = section.title
       .replace(/<[^>]*>/g, "")
       .replace(/^[^\p{L}\p{N}]+/u, "")
       .trim();
+    const thisCardHeight = cardHeight(rows);
 
-    y += 52;
     parts.push(
-      text(width - 64, y, title, {
-        size: 40,
-        weight: "bold",
-        fill: "#facc15",
+      `<rect x="${margin}" y="${y}" width="${cardWidth}" height="${thisCardHeight}" rx="32" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.09"/>`,
+      `<circle cx="${width - margin - 44}" cy="${y + 46}" r="10" fill="${accent}"/>`,
+      text(width - margin - 72, y + 60, title, {
+        size: 38,
+        weight: "800",
+        fill: "#ffffff",
         anchor: "end",
         rtl: true,
       }),
-      `<line x1="64" y1="${y + 18}" x2="${width - 64}" y2="${y + 18}" stroke="#facc15" stroke-opacity="0.35" stroke-width="2"/>`
+      `<line x1="${margin + 36}" y1="${y + cardHeader - 8}" x2="${width - margin - 36}" y2="${y + cardHeader - 8}" stroke="#ffffff" stroke-opacity="0.08"/>`
     );
-    y += 26;
 
     rows.forEach(({ title: itemTitle, item, kind, price }, i) => {
-      const rowY = y + i * rowHeight;
-      const baseline = rowY + 36;
+      const rowY = y + cardHeader + i * rowHeight;
+      const baseline = rowY + 37;
 
-      if (i % 2 === 0) {
+      if (i > 0) {
         parts.push(
-          `<rect x="48" y="${rowY + 2}" width="${width - 96}" height="${rowHeight - 4}" rx="10" fill="#ffffff" fill-opacity="0.05"/>`
+          `<line x1="${margin + 36}" y1="${rowY}" x2="${width - margin - 36}" y2="${rowY}" stroke="#ffffff" stroke-opacity="0.05"/>`
         );
       }
 
@@ -1068,29 +1104,27 @@ export function buildPriceImageSvg(data, channel) {
       const isLatin = /^[A-Za-z]/.test(name);
 
       parts.push(
-        text(width - 72, baseline, name, {
-          size: 33,
-          fill: "#e2e8f0",
+        text(width - margin - 44, baseline, name, {
+          size: 32,
+          weight: "500",
+          fill: "#cbd5e1",
           anchor: "end",
           rtl: !isLatin,
-          family: isLatin ? "DejaVu Sans" : undefined,
-          weight: isLatin ? "bold" : undefined,
         })
       );
 
       if (kind === "usd") {
         parts.push(
-          text(660, baseline, `$${formatUSD(price)}`, {
+          text(628, baseline, `$${formatUSD(price)}`, {
             size: 33,
             weight: "bold",
             fill: "#ffffff",
             anchor: "end",
-            family: "DejaVu Sans",
           })
         );
       } else {
         parts.push(
-          text(660, baseline, `${formatNumber(price)} تومان`, {
+          text(628, baseline, `${formatNumber(price)} تومان`, {
             size: 33,
             weight: "bold",
             fill: "#ffffff",
@@ -1109,36 +1143,40 @@ export function buildPriceImageSvg(data, channel) {
             : value < 0
               ? `▼ ${value.toFixed(2)}%`
               : "● 0.00%";
-        const fill =
+        const color =
           value > 0
-            ? "#22c55e"
+            ? "#4ade80"
             : value < 0
-              ? "#ef4444"
+              ? "#f87171"
               : "#94a3b8";
 
         parts.push(
-          text(72, baseline, label, {
-            size: 30,
+          `<rect x="${margin + 32}" y="${rowY + 7}" width="168" height="40" rx="20" fill="${color}" fill-opacity="0.13"/>`,
+          text(margin + 116, baseline - 1, label, {
+            size: 26,
             weight: "bold",
-            fill,
+            fill: color,
+            anchor: "middle",
             family: "DejaVu Sans",
           })
         );
       }
     });
 
-    y += rows.length * rowHeight;
+    y += thisCardHeight + cardGap;
   }
 
-  // Footer
+  // Footer: channel pill.
   const handle = String(channel).replace(/^@/, "");
+  const footerY = height - footerHeight + 34;
+
   parts.push(
-    text(width / 2, height - 48, `@${handle}`, {
-      size: 38,
+    `<rect x="${width / 2 - 190}" y="${footerY}" width="380" height="64" rx="32" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-opacity="0.4"/>`,
+    text(width / 2, footerY + 43, `@${handle}`, {
+      size: 34,
       weight: "bold",
-      fill: "#facc15",
+      fill: "#fbbf24",
       anchor: "middle",
-      family: "DejaVu Sans",
     }),
     "</svg>"
   );
@@ -1153,7 +1191,7 @@ function text(x, y, content, options = {}) {
     fill = "#ffffff",
     anchor = "start",
     rtl = false,
-    family = "Noto Kufi Arabic",
+    family = "Vazirmatn",
   } = options;
 
   return (
