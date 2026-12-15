@@ -1,6 +1,6 @@
 # 📊 PriceInstant — Telegram Market Price Bot
 
-یک **Cloudflare Worker** سبک و بدون نیاز به سرور برای دریافت قیمت لحظه‌ای **طلا، ارز، سکه و ارزهای دیجیتال** از BRS API و انتشار خودکار آن در کانال تلگرام.
+یک **Cloudflare Worker** سبک و بدون نیاز به سرور برای دریافت قیمت لحظه‌ای **طلا، ارز، سکه و ارزهای دیجیتال** از TGJU و OKX و انتشار خودکار آن در کانال تلگرام.
 
 این پروژه به‌گونه‌ای طراحی شده که برای راه‌اندازی آن **نیازی به Node.js، npm، Python، Docker یا اجرای کد روی سیستم شخصی ندارید.**
 
@@ -29,8 +29,8 @@
 * 🚫 بدون نیاز به Database
 * 🔐 استفاده از Cloudflare Secrets
 * 🔒 محافظت از Endpoint ارسال دستی با `SEND_SECRET` (بدون آن `/send` غیرفعال است)
-* ♻️ تلاش مجدد خودکار هنگام خطای موقت BRS یا Telegram
-* 🗄️ کش ۶۰ ثانیه‌ای قیمت‌ها برای صرفه‌جویی در سهمیه BRS API
+* ♻️ تلاش مجدد خودکار هنگام خطای موقت منبع قیمت یا Telegram
+* 🗄️ کش ۶۰ ثانیه‌ای قیمت‌ها
 
 ---
 
@@ -52,7 +52,7 @@ PriceInstant/
 جریان کار:
 
 ```text
-BRS API
+TGJU
    │
    ▼
 Cloudflare Worker
@@ -74,19 +74,9 @@ Telegram Channel
 
 برای راه‌اندازی پروژه حداقل به این دو مورد نیاز دارید:
 
-### 1. BRS API Key
+### 1. منبع قیمت (بدون API Key)
 
-پروژه قیمت‌ها را از BRS API دریافت می‌کند:
-
-```text
-https://api.brsapi.ir/Market/Gold_Currency.php
-```
-
-برای استفاده از API باید یک API Key معتبر داشته باشید.
-
-✨ برای دریافت API رایگان از سایت زیر اقدام کنید :
-
-https://api.brsapi.ir/Panel/register.html
+قیمت ارز، طلا و سکه از فید عمومی TGJU و قیمت رمزارزها از API عمومی OKX گرفته می‌شود؛ هیچ‌کدام به ثبت‌نام یا API Key نیاز ندارند.
 
 ---
 
@@ -156,13 +146,11 @@ Wrangler
 
 # 🔐 تنظیم Secrets
 
-پروژه از سه Secret استفاده می‌کند.
-
-دو مورد **اجباری** و یک مورد **اختیاری ولی توصیه‌شده** است.
+پروژه از دو Secret استفاده می‌کند و هر دو **اجباری** هستند.
 
 ---
 
-## 1. BRS_API_KEY
+## 1. TELEGRAM_BOT_TOKEN
 
 در Cloudflare Worker به:
 
@@ -171,27 +159,7 @@ Settings
 → Variables and Secrets
 ```
 
-بروید.
-
-یک Secret ایجاد کنید:
-
-```text
-BRS_API_KEY
-```
-
-مقدار آن باید API Key دریافتی از BRS API باشد.
-
-مثال:
-
-```text
-BRS_API_KEY = YOUR_BRS_API_KEY
-```
-
----
-
-## 2. TELEGRAM_BOT_TOKEN
-
-یک Secret دیگر ایجاد کنید:
+بروید و یک Secret ایجاد کنید:
 
 ```text
 TELEGRAM_BOT_TOKEN
@@ -207,7 +175,7 @@ TELEGRAM_BOT_TOKEN = YOUR_TELEGRAM_BOT_TOKEN
 
 ---
 
-# 🔒 3. SEND_SECRET
+# 🔒 2. SEND_SECRET
 
 `SEND_SECRET` برای محافظت از Endpoint زیر استفاده می‌شود:
 
@@ -290,7 +258,6 @@ const SEND_SECRET = "my-secret";
 روش صحیح:
 
 ```js
-env.BRS_API_KEY
 env.TELEGRAM_BOT_TOKEN
 env.SEND_SECRET
 ```
@@ -366,7 +333,7 @@ scheduled()
        ▼
 publishPrices()
        │
-       ├── BRS API
+       ├── TGJU
        │
        ▼
 Telegram
@@ -581,7 +548,7 @@ Asia/Tehran
 
 را تست کنید.
 
-اگر `BRS_API_KEY` صحیح باشد، اطلاعات بازار نمایش داده می‌شود.
+اگر منابع قیمت در دسترس باشند، اطلاعات بازار نمایش داده می‌شود.
 
 در نهایت `/send` را تست کنید.
 
@@ -596,16 +563,6 @@ Authorization: Bearer YOUR_SEND_SECRET
 ---
 
 # ❗ خطاهای متداول
-
-## BRS_API_KEY is not configured
-
-Secret زیر تنظیم نشده است:
-
-```text
-BRS_API_KEY
-```
-
----
 
 ## TELEGRAM_BOT_TOKEN is not configured
 
@@ -635,11 +592,10 @@ Authorization: Bearer YOUR_SEND_SECRET
 
 ---
 
-## BRS API HTTP Error
+## TGJU HTTP Error
 
 ممکن است:
 
-* API Key نامعتبر باشد.
 * API موقتاً در دسترس نباشد.
 * محدودیت API اعمال شده باشد.
 * Endpoint API تغییر کرده باشد.
@@ -664,9 +620,8 @@ Authorization: Bearer YOUR_SEND_SECRET
 ```js
 const CONFIG = {
   CHANNEL: "@PriceInstant",
-  CHANNEL_URL: "https://t.me/PriceInstant",
-  API_URL:
-    "https://api.brsapi.ir/Market/Gold_Currency.php",
+  TGJU_URLS: ["https://call1.tgju.org/ajax.json", "..."],
+  OKX_URL: "https://www.okx.com/api/v5/market/tickers?instType=SPOT",
   SCHEDULE: "Every 5 minutes",
   REQUEST_TIMEOUT: 15000,
   CACHE_TTL_MS: 60_000,
@@ -677,7 +632,7 @@ const CONFIG = {
 
 می‌توانید:
 
-* کانال را تغییر دهید (یا بدون تغییر کد، Variableهای `CHANNEL` و `CHANNEL_URL` را در Cloudflare تنظیم کنید).
+* کانال را تغییر دهید (یا بدون تغییر کد، Variable `CHANNEL` را در Cloudflare تنظیم کنید).
 * لینک کانال را تغییر دهید.
 * متن پیام را تغییر دهید.
 * ارزهای بیشتری اضافه کنید.
@@ -724,9 +679,8 @@ Cloudflare Workers برای این پروژه مناسب است زیرا:
 ### توصیه می‌شود:
 
 ```text
-BRS_API_KEY        → Required Secret
 TELEGRAM_BOT_TOKEN → Required Secret
-SEND_SECRET        → Recommended Secret
+SEND_SECRET        → Required Secret
 ```
 
 هیچ‌کدام را داخل GitHub Commit نکنید.
@@ -754,25 +708,23 @@ Authorization: Bearer YOUR_SEND_SECRET
         ↓
 4. Deploy
         ↓
-5. Add BRS_API_KEY
+5. Add TELEGRAM_BOT_TOKEN
         ↓
-6. Add TELEGRAM_BOT_TOKEN
+6. Add SEND_SECRET
         ↓
-7. Add SEND_SECRET
+7. Add Telegram Bot to Channel
         ↓
-8. Add Telegram Bot to Channel
+8. Configure CHANNEL
         ↓
-9. Configure CHANNEL
+9. Enable Cron: */5 * * * *
         ↓
-10. Enable Cron: */5 * * * *
+10. Test /health
         ↓
-11. Test /health
+11. Test /prices
         ↓
-12. Test /prices
+12. Test /send
         ↓
-13. Test /send
-        ↓
-14. Done ✅
+13. Done ✅
 ```
 
 ---

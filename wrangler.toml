@@ -3,7 +3,6 @@
 # Cloudflare dashboard; this file is only needed for `wrangler deploy`.
 #
 # Secrets are NOT stored here. Set them with:
-#   wrangler secret put BRS_API_KEY
 #   wrangler secret put TELEGRAM_BOT_TOKEN
 #   wrangler secret put SEND_SECRET
 

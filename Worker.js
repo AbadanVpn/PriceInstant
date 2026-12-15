@@ -11,14 +11,16 @@
  * - Automatic Telegram publishing
  * - Cloudflare Cron support
  *
+ * Data sources (no API key needed):
+ * - TGJU (tgju.org) for Iranian currency, gold and coin prices
+ * - OKX public tickers for cryptocurrency prices in USD
+ *
  * Required Secrets:
- * - BRS_API_KEY
  * - TELEGRAM_BOT_TOKEN
  * - SEND_SECRET (required to enable the manual /send endpoint)
  *
  * Optional Variables:
  * - CHANNEL      (default: @PriceInstant)
- * - CHANNEL_URL  (default: https://t.me/PriceInstant)
  *
  * Cron:
  * - Every 5 minutes
@@ -26,17 +28,23 @@
 
 const CONFIG = {
   CHANNEL: "@PriceInstant",
-  CHANNEL_URL: "https://t.me/PriceInstant",
 
-  API_URL:
-    "https://api.brsapi.ir/Market/Gold_Currency.php",
+  // TGJU price feed used by tgju.org itself. Prices are in Rial.
+  TGJU_URLS: [
+    "https://call1.tgju.org/ajax.json",
+    "https://call.tgju.org/ajax.json",
+  ],
+
+  // OKX public spot tickers (no API key needed).
+  OKX_URL:
+    "https://www.okx.com/api/v5/market/tickers?instType=SPOT",
 
   SCHEDULE: "Every 5 minutes",
 
   REQUEST_TIMEOUT: 15000,
 
   // Market data is cached in memory for this long, so repeated
-  // /prices requests do not burn BRS API quota.
+  // /prices requests do not hammer the upstream sources.
   CACHE_TTL_MS: 60_000,
 
   // Retries for transient upstream failures (network / 429 / 5xx).
@@ -284,11 +292,6 @@ function channelOf(env) {
   return env.CHANNEL || CONFIG.CHANNEL;
 }
 
-function channelUrlOf(env) {
-  return env.CHANNEL_URL || CONFIG.CHANNEL_URL;
-}
-
-
 // ============================================================
 // AUTHORIZATION
 // ============================================================
@@ -371,7 +374,7 @@ function isRetryableStatus(status) {
 
 
 // ============================================================
-// BRS API
+// MARKET DATA (TGJU + OKX, no API key needed)
 // ============================================================
 
 // In-memory cache shared by requests handled by the same isolate.
@@ -388,9 +391,9 @@ async function getMarketData(env) {
     return marketCache.data;
   }
 
-  // Deduplicate concurrent requests into a single API call.
+  // Deduplicate concurrent requests into a single upstream call.
   if (!marketCache.promise) {
-    marketCache.promise = fetchMarketData(env)
+    marketCache.promise = fetchMarketData()
       .then((data) => {
         marketCache.data = data;
         marketCache.expiresAt =
@@ -405,18 +408,192 @@ async function getMarketData(env) {
   return marketCache.promise;
 }
 
-async function fetchMarketData(env) {
-  if (!env.BRS_API_KEY) {
-    throw new Error(
-      "BRS_API_KEY is not configured."
-    );
+// TGJU symbol -> internal symbol. TGJU prices are in Rial,
+// so they are divided by 10 to get Toman (except the gold
+// ounce, which is already in USD).
+const TGJU_CURRENCY = {
+  USD: "price_dollar_rl",
+  EUR: "price_eur",
+  AED: "price_aed",
+  GBP: "price_gbp",
+  IQD: "price_iqd",
+  TRY: "price_try",
+  CNY: "price_cny",
+  USDT_IRT: "crypto-tether-irr",
+};
+
+const TGJU_GOLD = {
+  IR_GOLD_18K: "geram18",
+  IR_GOLD_24K: "geram24",
+  IR_GOLD_MELTED: "mesghal",
+  IR_COIN_EMAMI: "sekee",
+  IR_COIN_BAHAR: "sekeb",
+  IR_COIN_HALF: "nim",
+  IR_COIN_QUARTER: "rob",
+  IR_COIN_1G: "gerami",
+};
+
+// Fallback crypto symbols on TGJU, used only if OKX is down.
+const TGJU_CRYPTO = {
+  BTC: "crypto-bitcoin",
+  ETH: "crypto-ethereum",
+  BNB: "crypto-binance-coin",
+  SOL: "crypto-solana",
+  XRP: "crypto-ripple",
+  USDC: "crypto-usd-coin",
+  TRX: "crypto-tron",
+  DOGE: "crypto-dogecoin",
+  ADA: "crypto-cardano",
+  LINK: "crypto-chainlink",
+};
+
+async function fetchMarketData() {
+  const [tgju, crypto] = await Promise.all([
+    fetchTgju(),
+    fetchOkxCrypto().catch((error) => {
+      console.error(
+        "PriceInstant OKX error, falling back to TGJU crypto:",
+        safeErrorMessage(error)
+      );
+      return null;
+    }),
+  ]);
+
+  const currency = mapTgjuItems(tgju, TGJU_CURRENCY, 10);
+  const gold = mapTgjuItems(tgju, TGJU_GOLD, 10);
+
+  const ounce = tgjuItem(tgju, "ons", 1);
+  if (ounce) {
+    gold.push({ symbol: "XAUUSD", ...ounce });
   }
 
-  const apiUrl =
-    `${CONFIG.API_URL}?key=${encodeURIComponent(
-      env.BRS_API_KEY
-    )}`;
+  return {
+    currency,
+    gold,
+    cryptocurrency:
+      crypto || mapTgjuItems(tgju, TGJU_CRYPTO, 1),
+  };
+}
 
+function mapTgjuItems(current, mapping, divisor) {
+  const items = [];
+
+  for (const [symbol, key] of Object.entries(mapping)) {
+    const item = tgjuItem(current, key, divisor);
+    if (item) {
+      items.push({ symbol, ...item });
+    }
+  }
+
+  return items;
+}
+
+function tgjuItem(current, key, divisor) {
+  const entry = current?.[key];
+
+  if (!entry) {
+    return null;
+  }
+
+  const price = parseNumber(entry.p) / divisor;
+
+  if (!Number.isFinite(price)) {
+    return null;
+  }
+
+  // TGJU reports the change magnitude in `dp` and its
+  // direction in `dt` ("high" = up, "low" = down).
+  const magnitude = parseNumber(entry.dp);
+  const changePercent = Number.isFinite(magnitude)
+    ? entry.dt === "low"
+      ? -magnitude
+      : magnitude
+    : null;
+
+  return { price, change_percent: changePercent };
+}
+
+async function fetchTgju() {
+  let lastError;
+
+  for (const url of CONFIG.TGJU_URLS) {
+    try {
+      const data = await fetchJsonWithRetry(url, "TGJU", {
+        Accept: "application/json",
+        "User-Agent":
+          "Mozilla/5.0 (compatible; PriceInstant-Worker/3.2)",
+        Referer: "https://www.tgju.org/",
+      });
+
+      if (!data?.current || typeof data.current !== "object") {
+        throw new Error("Invalid TGJU response.");
+      }
+
+      return data.current;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError;
+}
+
+const OKX_PAIRS = {
+  BTC: "BTC-USDT",
+  ETH: "ETH-USDT",
+  BNB: "BNB-USDT",
+  SOL: "SOL-USDT",
+  XRP: "XRP-USDT",
+  USDC: "USDC-USDT",
+  TRX: "TRX-USDT",
+  DOGE: "DOGE-USDT",
+  ADA: "ADA-USDT",
+  LINK: "LINK-USDT",
+};
+
+async function fetchOkxCrypto() {
+  const data = await fetchJsonWithRetry(CONFIG.OKX_URL, "OKX", {
+    Accept: "application/json",
+    "User-Agent": "PriceInstant-Worker/3.2",
+  });
+
+  if (!Array.isArray(data?.data)) {
+    throw new Error("Invalid OKX response.");
+  }
+
+  const byPair = new Map(
+    data.data.map((ticker) => [ticker.instId, ticker])
+  );
+
+  const items = [];
+
+  for (const [symbol, pair] of Object.entries(OKX_PAIRS)) {
+    const ticker = byPair.get(pair);
+    const price = parseNumber(ticker?.last);
+    const open = parseNumber(ticker?.open24h);
+
+    if (!Number.isFinite(price)) {
+      continue;
+    }
+
+    items.push({
+      symbol,
+      price,
+      change_percent:
+        Number.isFinite(open) && open !== 0
+          ? ((price - open) / open) * 100
+          : null,
+    });
+  }
+
+  if (items.length === 0) {
+    throw new Error("OKX returned no usable tickers.");
+  }
+
+  return items;
+}
+
+async function fetchJsonWithRetry(url, label, headers) {
   let lastError;
 
   for (
@@ -431,25 +608,15 @@ async function fetchMarketData(env) {
     let response;
 
     try {
-      response = await fetchWithTimeout(apiUrl, {
+      response = await fetchWithTimeout(url, {
         method: "GET",
-
-        headers: {
-          Accept: "application/json",
-          "User-Agent":
-            "PriceInstant-Worker/3.1",
-        },
-
-        cf: {
-          cacheTtl: 0,
-          cacheEverything: false,
-        },
+        headers,
       });
     } catch (error) {
       lastError = new Error(
         error?.name === "AbortError"
-          ? "BRS API request timed out."
-          : `BRS API request failed: ${
+          ? `${label} request timed out.`
+          : `${label} request failed: ${
               error?.message || "Unknown error"
             }`
       );
@@ -458,7 +625,7 @@ async function fetchMarketData(env) {
 
     if (!response.ok) {
       lastError = new Error(
-        `BRS API HTTP ${response.status}`
+        `${label} HTTP ${response.status}`
       );
 
       if (isRetryableStatus(response.status)) {
@@ -468,28 +635,13 @@ async function fetchMarketData(env) {
       throw lastError;
     }
 
-    let data;
-
     try {
-      data = await response.json();
+      return await response.json();
     } catch {
       throw new Error(
-        "BRS API returned invalid JSON."
+        `${label} returned invalid JSON.`
       );
     }
-
-    if (
-      !data ||
-      !Array.isArray(data.gold) ||
-      !Array.isArray(data.currency) ||
-      !Array.isArray(data.cryptocurrency)
-    ) {
-      throw new Error(
-        "Invalid BRS API response."
-      );
-    }
-
-    return data;
   }
 
   throw lastError;
@@ -511,7 +663,7 @@ async function publishPrices(env) {
     await getMarketData(env);
 
   const { text, itemCount } =
-    buildMessage(data, channelUrlOf(env));
+    buildMessage(data);
 
   if (itemCount < CONFIG.MIN_ITEMS_TO_PUBLISH) {
     throw new Error(
@@ -540,7 +692,7 @@ async function publishPrices(env) {
 // BUILD MESSAGE
 // ============================================================
 
-function buildMessage(data, channelUrl) {
+function buildMessage(data) {
   const indexed = {
     gold: bySymbol(data.gold),
     currency: bySymbol(data.currency),
@@ -553,6 +705,7 @@ function buildMessage(data, channelUrl) {
   lines.push(
     "📊 <b>قیمت لحظه‌ای بازار</b>"
   );
+  lines.push("━━━━━━━━━━━━━━━━");
 
   for (const section of SECTIONS) {
     const sectionLines = [];
@@ -577,8 +730,12 @@ function buildMessage(data, channelUrl) {
 
     itemCount += sectionLines.length;
 
+    if (itemCount > sectionLines.length) {
+      lines.push("");
+      lines.push("━━━━━━━━━━━━━━━━");
+    }
+
     lines.push("");
-    lines.push("━━━━━━━━━━━━━━━━");
     lines.push(section.title);
     lines.push("");
     lines.push(...sectionLines);
@@ -589,12 +746,6 @@ function buildMessage(data, channelUrl) {
 
   lines.push(
     `🕐 <b>آخرین بروزرسانی:</b> ${iranTime()}`
-  );
-
-  lines.push("");
-
-  lines.push(
-    `📈 <a href="${channelUrl}">PriceInstant</a>`
   );
 
   return {
@@ -696,7 +847,7 @@ function change(item) {
     return `🔴 ${value.toFixed(2)}%`;
   }
 
-  return "⚪ 0.00%";
+  return "⚪️ 0.00%";
 }
 
 
@@ -718,10 +869,9 @@ function formatNumber(value) {
 // Decimal places adapt to the magnitude, so Bitcoin does not
 // show eight decimals while TRON still shows enough precision.
 const usdFormatters = [
-  [1000, 2, 2],
-  [1, 2, 4],
-  [0.01, 4, 6],
-  [0, 6, 8],
+  [1000, 0, 0],
+  [10, 0, 2],
+  [0, 4, 4],
 ].map(([threshold, min, max]) => ({
   threshold,
   formatter: new Intl.NumberFormat("en-US", {

@@ -3,51 +3,68 @@ import assert from "node:assert/strict";
 
 import worker from "../Worker.js";
 
-const marketData = {
-  currency: [
-    { symbol: "USD", price: "1,050,000", change_percent: 1.25 },
-    { symbol: "EUR", price: 1150000, change_percent: -0.5 },
-    { symbol: "AED", price: 286000, change_percent: 0 },
-    { symbol: "GBP", price: 1350000 },
-    { symbol: "IQD", price: 800 },
-    { symbol: "TRY", price: 25000 },
-    { symbol: "CNY", price: 145000 },
-    { symbol: "USDT_IRT", price: 1055000 },
-  ],
-  gold: [
-    { symbol: "IR_GOLD_18K", price: 7500000 },
-    { symbol: "IR_GOLD_24K", price: 10000000 },
-    { symbol: "IR_GOLD_MELTED", price: 32500000 },
-    { symbol: "XAUUSD", price: 2650.5 },
-    { symbol: "IR_COIN_EMAMI", price: 85000000 },
-    { symbol: "IR_COIN_BAHAR", price: 80000000 },
-    { symbol: "IR_COIN_HALF", price: 45000000 },
-    { symbol: "IR_COIN_QUARTER", price: 25000000 },
-    { symbol: "IR_COIN_1G", price: 12000000 },
-  ],
-  cryptocurrency: [
-    { symbol: "BTC", price: 97000.5, change_percent: "2.5%" },
-    { symbol: "ETH", price: 3400 },
-    { symbol: "BNB", price: 650 },
-    { symbol: "SOL", price: 210 },
-    { symbol: "XRP", price: 2.5 },
-    { symbol: "USDC", price: 1 },
-    { symbol: "TRX", price: 0.123456 },
-    { symbol: "DOGE", price: 0.32 },
-    { symbol: "ADA", price: 0.95 },
-    { symbol: "LINK", price: 22 },
+// TGJU prices are in Rial; dp is the change magnitude and
+// dt its direction ("high" = up, "low" = down).
+const tgju = {
+  current: {
+    price_dollar_rl: { p: "2,639,000", dp: 2.4, dt: "high" },
+    price_eur: { p: "2,943,300", dp: 1.99, dt: "high" },
+    price_aed: { p: "722,020", dp: 2.82, dt: "high" },
+    price_gbp: { p: "3,475,500", dp: 2.01, dt: "high" },
+    price_iqd: { p: "1,720", dp: 0.58, dt: "low" },
+    price_try: { p: "53,400", dp: 2.1, dt: "high" },
+    price_cny: { p: "396,000", dp: 2.56, dt: "high" },
+    "crypto-tether-irr": { p: "2,642,600", dp: 2.42, dt: "high" },
+    geram18: { p: "260,388,000", dp: 1.16, dt: "high" },
+    geram24: { p: "347,181,000", dp: 1.16, dt: "high" },
+    mesghal: { p: "1,127,550,000", dp: 1.84, dt: "high" },
+    ons: { p: "4,093.00", dp: 1.6, dt: "low" },
+    sekee: { p: "2,670,900,000", dp: 3.6, dt: "high" },
+    sekeb: { p: "2,578,750,000", dp: 3.11, dt: "high" },
+    nim: { p: "1,409,900,000", dp: 2.53, dt: "high" },
+    rob: { p: "757,200,000", dp: 5.87, dt: "high" },
+    gerami: { p: "370,000,000", dp: 5.71, dt: "high" },
+  },
+};
+
+function okxTicker(instId, last, changePct) {
+  const open = last / (1 + changePct / 100);
+  return {
+    instId,
+    last: String(last),
+    open24h: String(open),
+  };
+}
+
+const okx = {
+  code: "0",
+  data: [
+    okxTicker("BTC-USDT", 81601, -1.8),
+    okxTicker("ETH-USDT", 2424, -3.3),
+    okxTicker("BNB-USDT", 728.8, -1.69),
+    okxTicker("SOL-USDT", 103.99, -3.52),
+    okxTicker("XRP-USDT", 1.3239, -3.43),
+    okxTicker("USDC-USDT", 0.9998, 0),
+    okxTicker("TRX-USDT", 0.3341, 1.67),
+    okxTicker("DOGE-USDT", 0.0818, -2.98),
+    okxTicker("ADA-USDT", 0.2281, -3.54),
+    okxTicker("LINK-USDT", 12.39, -4.22),
   ],
 };
 
-let brsCalls = 0;
+let tgjuCalls = 0;
 let telegramBody = null;
 
 globalThis.fetch = async (url, options = {}) => {
   const href = String(url);
 
-  if (href.includes("api.brsapi.ir")) {
-    brsCalls++;
-    return Response.json(marketData);
+  if (href.includes("tgju.org")) {
+    tgjuCalls++;
+    return Response.json(tgju);
+  }
+
+  if (href.includes("okx.com")) {
+    return Response.json(okx);
   }
 
   if (href.includes("api.telegram.org")) {
@@ -62,7 +79,6 @@ globalThis.fetch = async (url, options = {}) => {
 };
 
 const env = {
-  BRS_API_KEY: "test-key",
   TELEGRAM_BOT_TOKEN: "test-token",
   SEND_SECRET: "s3cret",
 };
@@ -98,7 +114,7 @@ test("/send rejects query-string secret", async () => {
   assert.equal(res.status, 401);
 });
 
-test("/send publishes with Bearer secret", async () => {
+test("/send publishes in the requested template format", async () => {
   const res = await worker.fetch(
     request("/send", {
       method: "POST",
@@ -111,12 +127,36 @@ test("/send publishes with Bearer secret", async () => {
   const body = await res.json();
   assert.equal(body.message_id, 42);
 
-  assert.match(telegramBody.text, /دلار/);
-  // String price with thousands separators is parsed.
-  assert.match(telegramBody.text, /۱٬۰۵۰٬۰۰۰/);
-  // Large USD prices show two decimals, small ones keep precision.
-  assert.match(telegramBody.text, /\$97,000\.50/);
-  assert.match(telegramBody.text, /\$0\.123456/);
+  const text = telegramBody.text;
+  const lines = text.split("\n");
+
+  // Exact layout: title, separator, blank, section, blank, items.
+  assert.equal(lines[0], "📊 <b>قیمت لحظه‌ای بازار</b>");
+  assert.equal(lines[1], "━━━━━━━━━━━━━━━━");
+  assert.equal(lines[2], "");
+  assert.equal(lines[3], "💵 <b>ارز</b>");
+  assert.equal(lines[4], "");
+  assert.match(
+    lines[5],
+    /🇺🇸 دلار: <b>۲۶۳٬۹۰۰<\/b> تومان 🟢 \+2\.40%/
+  );
+  assert.match(text, /🇮🇶 دینار عراق: <b>۱۷۲<\/b> تومان 🔴 -0\.58%/);
+  assert.match(text, /🥇 طلای آب‌شده: <b>۱۱۲٬۷۵۵٬۰۰۰<\/b> تومان/);
+  assert.match(text, /🌍 انس طلا: <b>\$4,093<\/b> 🔴 -1\.60%/);
+  assert.match(text, /₿ Bitcoin: <b>\$81,601<\/b> 🔴 -1\.80%/);
+  assert.match(text, /🟡 BNB: <b>\$728\.8<\/b>/);
+  assert.match(text, /🟣 Solana: <b>\$103\.99<\/b>/);
+  assert.match(text, /💧 XRP: <b>\$1\.3239<\/b>/);
+  assert.match(text, /🔵 USDC: <b>\$0\.9998<\/b> ⚪️ 0\.00%/);
+  assert.match(text, /🐕 Dogecoin: <b>\$0\.0818<\/b>/);
+
+  // Footer is the update time only, no channel link.
+  assert.match(
+    lines[lines.length - 1],
+    /^🕐 <b>آخرین بروزرسانی:<\/b> /
+  );
+  assert.doesNotMatch(text, /t\.me/);
+
   assert.equal(
     telegramBody.link_preview_options.is_disabled,
     true
@@ -124,7 +164,7 @@ test("/send publishes with Bearer secret", async () => {
 });
 
 test("/prices reuses the in-memory cache", async () => {
-  const before = brsCalls;
+  const before = tgjuCalls;
 
   const first = await worker.fetch(request("/prices"), env);
   assert.equal(first.status, 200);
@@ -132,5 +172,5 @@ test("/prices reuses the in-memory cache", async () => {
   const second = await worker.fetch(request("/prices"), env);
   assert.equal(second.status, 200);
 
-  assert.equal(brsCalls, before);
+  assert.equal(tgjuCalls, before);
 });
