@@ -4,7 +4,7 @@
 
 این پروژه به‌گونه‌ای طراحی شده که برای راه‌اندازی آن **نیازی به Node.js، npm، Python، Docker یا اجرای کد روی سیستم شخصی ندارید.**
 
-کافی است کد `worker.js` را در Cloudflare Workers قرار دهید، Secretهای موردنیاز را تنظیم کنید و Cron Trigger را فعال کنید.
+کافی است کد `Worker.js` را در Cloudflare Workers قرار دهید، Secretهای موردنیاز را تنظیم کنید و Cron Trigger را فعال کنید.
 
 ---
 
@@ -28,7 +28,9 @@
 * 🚫 بدون نیاز به Docker
 * 🚫 بدون نیاز به Database
 * 🔐 استفاده از Cloudflare Secrets
-* 🔒 محافظت اختیاری از Endpoint ارسال دستی با `SEND_SECRET`
+* 🔒 محافظت از Endpoint ارسال دستی با `SEND_SECRET` (بدون آن `/send` غیرفعال است)
+* ♻️ تلاش مجدد خودکار هنگام خطای موقت BRS یا Telegram
+* 🗄️ کش ۶۰ ثانیه‌ای قیمت‌ها برای صرفه‌جویی در سهمیه BRS API
 
 ---
 
@@ -38,10 +40,14 @@
 
 ```text
 PriceInstant/
-└── worker.js
+├── Worker.js        # منطق اصلی Worker
+├── wrangler.toml    # تنظیمات اختیاری Wrangler و Cron
+├── package.json     # فقط برای اجرای تست‌ها
+└── test/
+    └── worker.test.mjs
 ```
 
-تمام منطق برنامه در فایل `worker.js` قرار دارد.
+تمام منطق برنامه در فایل `Worker.js` قرار دارد.
 
 جریان کار:
 
@@ -121,7 +127,7 @@ priceinstant
 فایل:
 
 ```text
-worker.js
+Worker.js
 ```
 
 موجود در این Repository را باز کنید.
@@ -211,7 +217,7 @@ TELEGRAM_BOT_TOKEN = YOUR_TELEGRAM_BOT_TOKEN
 
 این Endpoint برای ارسال دستی قیمت‌ها به کانال استفاده می‌شود.
 
-اگر Worker عمومی باشد، توصیه می‌شود `SEND_SECRET` را حتماً تنظیم کنید.
+برای فعال شدن ارسال دستی، تنظیم `SEND_SECRET` الزامی است.
 
 در Cloudflare یک Secret جدید ایجاد کنید:
 
@@ -239,17 +245,9 @@ SEND_SECRET = 8fK9xP2mQ7vL4nR6sT1zW5
 
 # 🛡️ نحوه کار SEND_SECRET
 
-اگر `SEND_SECRET` تنظیم نشده باشد:
+اگر `SEND_SECRET` تنظیم نشده باشد، Endpoint ارسال دستی غیرفعال است و خطای `503` برمی‌گرداند؛ ارسال خودکار با Cron همچنان کار می‌کند.
 
-```text
-/send
-```
-
-بدون احراز هویت در دسترس خواهد بود.
-
-اگر `SEND_SECRET` تنظیم شده باشد، درخواست `/send` فقط در صورت ارائه Secret صحیح پذیرفته می‌شود.
-
-روش پیشنهادی:
+درخواست `/send` فقط با متد `POST` و ارائه Secret صحیح در Header پذیرفته می‌شود:
 
 ```text
 Authorization: Bearer YOUR_SEND_SECRET
@@ -258,32 +256,18 @@ Authorization: Bearer YOUR_SEND_SECRET
 مثال:
 
 ```bash
-curl \
+curl -X POST \
   -H "Authorization: Bearer YOUR_SEND_SECRET" \
   https://YOUR-WORKER.workers.dev/send
 ```
 
-همچنین Worker از Query Parameter نیز پشتیبانی می‌کند:
-
-```text
-/send?secret=YOUR_SEND_SECRET
-```
-
-### توصیه امنیتی
-
-استفاده از Header به شکل زیر توصیه می‌شود:
-
-```text
-Authorization: Bearer YOUR_SEND_SECRET
-```
-
-زیرا Secret در URL قرار نمی‌گیرد.
+Secret را هرگز در URL قرار ندهید؛ روش Query String پشتیبانی نمی‌شود، چون URLها در لاگ و تاریخچه مرورگر ذخیره می‌شوند.
 
 ---
 
 # 🔐 نکات امنیتی مهم
 
-هرگز اطلاعات حساس را داخل `worker.js` قرار ندهید.
+هرگز اطلاعات حساس را داخل `Worker.js` قرار ندهید.
 
 ❌ اشتباه:
 
@@ -324,7 +308,7 @@ env.SEND_SECRET
 3. Bot را به کانال اضافه کنید.
 4. به Bot اجازه ارسال پیام بدهید.
 5. مقدار `TELEGRAM_BOT_TOKEN` را در Cloudflare تنظیم کنید.
-6. مقدار `CHANNEL` را در `worker.js` به کانال خود تغییر دهید.
+6. مقدار `CHANNEL` را در `Worker.js` به کانال خود تغییر دهید.
 
 ---
 
@@ -451,9 +435,7 @@ https://YOUR-WORKER.workers.dev/prices
 https://YOUR-WORKER.workers.dev/send
 ```
 
-اگر `SEND_SECRET` تنظیم شده باشد، باید احراز هویت انجام شود.
-
-روش پیشنهادی:
+این Endpoint فقط با متد `POST` کار می‌کند و احراز هویت با `SEND_SECRET` الزامی است:
 
 ```text
 Authorization: Bearer YOUR_SEND_SECRET
@@ -603,7 +585,7 @@ Asia/Tehran
 
 در نهایت `/send` را تست کنید.
 
-اگر `SEND_SECRET` تنظیم کرده‌اید:
+با متد `POST` و Header زیر:
 
 ```text
 Authorization: Bearer YOUR_SEND_SECRET
@@ -643,7 +625,7 @@ TELEGRAM_BOT_TOKEN
 Unauthorized
 ```
 
-می‌دهد، مقدار `SEND_SECRET` اشتباه است یا Header صحیح ارسال نشده است.
+می‌دهد، مقدار `SEND_SECRET` اشتباه است یا Header صحیح ارسال نشده است. اگر خطای `503` می‌گیرید، یعنی `SEND_SECRET` در Cloudflare تنظیم نشده و ارسال دستی غیرفعال است.
 
 فرمت صحیح:
 
@@ -677,7 +659,7 @@ Authorization: Bearer YOUR_SEND_SECRET
 
 # 🔧 شخصی‌سازی
 
-تمام تنظیمات اصلی در ابتدای `worker.js` قرار دارند:
+تمام تنظیمات اصلی در ابتدای `Worker.js` قرار دارند:
 
 ```js
 const CONFIG = {
@@ -687,12 +669,15 @@ const CONFIG = {
     "https://api.brsapi.ir/Market/Gold_Currency.php",
   SCHEDULE: "Every 5 minutes",
   REQUEST_TIMEOUT: 15000,
+  CACHE_TTL_MS: 60_000,
+  MAX_RETRIES: 2,
+  MIN_ITEMS_TO_PUBLISH: 5,
 };
 ```
 
 می‌توانید:
 
-* کانال را تغییر دهید.
+* کانال را تغییر دهید (یا بدون تغییر کد، Variableهای `CHANNEL` و `CHANNEL_URL` را در Cloudflare تنظیم کنید).
 * لینک کانال را تغییر دهید.
 * متن پیام را تغییر دهید.
 * ارزهای بیشتری اضافه کنید.
@@ -707,20 +692,14 @@ const CONFIG = {
 
 ```text
 PriceInstant/
-└── worker.js
+├── Worker.js
+├── wrangler.toml
+├── package.json
+└── test/
+    └── worker.test.mjs
 ```
 
-این Repository عمداً فقط شامل Worker است.
-
-هیچ فایل زیر برای اجرای پروژه لازم نیست:
-
-```text
-package.json
-node_modules/
-Dockerfile
-docker-compose.yml
-requirements.txt
-```
+برای اجرای Worker فقط `Worker.js` لازم است؛ بقیه فایل‌ها برای Deploy با Wrangler و اجرای تست‌ها (`npm test`) هستند.
 
 ---
 
@@ -771,7 +750,7 @@ Authorization: Bearer YOUR_SEND_SECRET
         ↓
 2. Create Cloudflare Worker
         ↓
-3. Copy worker.js
+3. Copy Worker.js
         ↓
 4. Deploy
         ↓

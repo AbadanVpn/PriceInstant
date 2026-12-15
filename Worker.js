@@ -1,4 +1,3 @@
-```javascript
 /**
  * PriceInstant
  * Telegram Market Price Bot
@@ -15,9 +14,11 @@
  * Required Secrets:
  * - BRS_API_KEY
  * - TELEGRAM_BOT_TOKEN
+ * - SEND_SECRET (required to enable the manual /send endpoint)
  *
- * Optional Secret:
- * - SEND_SECRET
+ * Optional Variables:
+ * - CHANNEL      (default: @PriceInstant)
+ * - CHANNEL_URL  (default: https://t.me/PriceInstant)
  *
  * Cron:
  * - Every 5 minutes
@@ -33,7 +34,71 @@ const CONFIG = {
   SCHEDULE: "Every 5 minutes",
 
   REQUEST_TIMEOUT: 15000,
+
+  // Market data is cached in memory for this long, so repeated
+  // /prices requests do not burn BRS API quota.
+  CACHE_TTL_MS: 60_000,
+
+  // Retries for transient upstream failures (network / 429 / 5xx).
+  MAX_RETRIES: 2,
+
+  // Refuse to publish a nearly empty message if the API returns
+  // a payload with almost none of the expected symbols.
+  MIN_ITEMS_TO_PUBLISH: 5,
 };
+
+
+// ============================================================
+// MESSAGE LAYOUT
+// ============================================================
+
+const SECTIONS = [
+  {
+    title: "💵 <b>ارز</b>",
+    source: "currency",
+    items: [
+      ["🇺🇸 دلار", "USD", "toman"],
+      ["🇪🇺 یورو", "EUR", "toman"],
+      ["🇦🇪 درهم امارات", "AED", "toman"],
+      ["🇬🇧 پوند", "GBP", "toman"],
+      ["🇮🇶 دینار عراق", "IQD", "toman"],
+      ["🇹🇷 لیر ترکیه", "TRY", "toman"],
+      ["🇨🇳 یوان چین", "CNY", "toman"],
+      ["💵 تتر", "USDT_IRT", "toman"],
+    ],
+  },
+  {
+    title: "🥇 <b>طلا و سکه</b>",
+    source: "gold",
+    items: [
+      ["🥇 طلای ۱۸ عیار", "IR_GOLD_18K", "toman"],
+      ["🥇 طلای ۲۴ عیار", "IR_GOLD_24K", "toman"],
+      ["🥇 طلای آب‌شده", "IR_GOLD_MELTED", "toman"],
+      ["🌍 انس طلا", "XAUUSD", "usd"],
+      ["🪙 سکه امامی", "IR_COIN_EMAMI", "toman"],
+      ["🪙 سکه بهار آزادی", "IR_COIN_BAHAR", "toman"],
+      ["🪙 نیم‌سکه", "IR_COIN_HALF", "toman"],
+      ["🪙 ربع‌سکه", "IR_COIN_QUARTER", "toman"],
+      ["🪙 سکه یک گرمی", "IR_COIN_1G", "toman"],
+    ],
+  },
+  {
+    title: "₿ <b>ارزهای دیجیتال</b>",
+    source: "cryptocurrency",
+    items: [
+      ["₿ Bitcoin", "BTC", "usd"],
+      ["♦️ Ethereum", "ETH", "usd"],
+      ["🟡 BNB", "BNB", "usd"],
+      ["🟣 Solana", "SOL", "usd"],
+      ["💧 XRP", "XRP", "usd"],
+      ["🔵 USDC", "USDC", "usd"],
+      ["🔺 TRON", "TRX", "usd"],
+      ["🐕 Dogecoin", "DOGE", "usd"],
+      ["🔷 Cardano", "ADA", "usd"],
+      ["🔗 Chainlink", "LINK", "usd"],
+    ],
+  },
+];
 
 
 // ============================================================
@@ -49,10 +114,14 @@ export default {
     // ========================================================
 
     if (url.pathname === "/health") {
+      if (request.method !== "GET") {
+        return methodNotAllowed("GET");
+      }
+
       return json({
         ok: true,
         service: "PriceInstant",
-        channel: CONFIG.CHANNEL,
+        channel: channelOf(env),
         schedule: CONFIG.SCHEDULE,
         time: new Date().toISOString(),
       });
@@ -64,20 +133,36 @@ export default {
     // ========================================================
 
     if (url.pathname === "/prices") {
+      if (request.method !== "GET") {
+        return methodNotAllowed("GET");
+      }
+
       try {
         const data = await getMarketData(env);
 
-        return json({
-          ok: true,
-          gold: data.gold,
-          currency: data.currency,
-          cryptocurrency: data.cryptocurrency,
-        });
+        return json(
+          {
+            ok: true,
+            gold: data.gold,
+            currency: data.currency,
+            cryptocurrency: data.cryptocurrency,
+          },
+          200,
+          {
+            "Cache-Control":
+              `public, max-age=${CONFIG.CACHE_TTL_MS / 1000}`,
+          }
+        );
       } catch (error) {
+        console.error(
+          "PriceInstant /prices error:",
+          safeErrorMessage(error)
+        );
+
         return json(
           {
             ok: false,
-            error: safeErrorMessage(error),
+            error: "Failed to fetch prices.",
           },
           500
         );
@@ -90,6 +175,22 @@ export default {
     // ========================================================
 
     if (url.pathname === "/send") {
+      if (request.method !== "POST") {
+        return methodNotAllowed("POST");
+      }
+
+      // Fail closed: without SEND_SECRET the manual endpoint
+      // stays disabled instead of being open to everyone.
+      if (!env.SEND_SECRET) {
+        return json(
+          {
+            ok: false,
+            error: "Manual send is disabled.",
+          },
+          503
+        );
+      }
+
       if (!isAuthorizedSendRequest(request, env)) {
         return json(
           {
@@ -108,10 +209,15 @@ export default {
           ...result,
         });
       } catch (error) {
+        console.error(
+          "PriceInstant /send error:",
+          safeErrorMessage(error)
+        );
+
         return json(
           {
             ok: false,
-            error: safeErrorMessage(error),
+            error: "Failed to publish prices.",
           },
           500
         );
@@ -123,15 +229,25 @@ export default {
     // DEFAULT
     // ========================================================
 
-    return new Response(
-      "PriceInstant Worker is running.",
+    if (url.pathname === "/") {
+      return new Response(
+        "PriceInstant Worker is running.",
+        {
+          status: 200,
+          headers: {
+            "content-type":
+              "text/plain; charset=UTF-8",
+          },
+        }
+      );
+    }
+
+    return json(
       {
-        status: 200,
-        headers: {
-          "content-type":
-            "text/plain; charset=UTF-8",
-        },
-      }
+        ok: false,
+        error: "Not found.",
+      },
+      404
     );
   },
 
@@ -161,51 +277,96 @@ export default {
 
 
 // ============================================================
+// CONFIG HELPERS
+// ============================================================
+
+function channelOf(env) {
+  return env.CHANNEL || CONFIG.CHANNEL;
+}
+
+function channelUrlOf(env) {
+  return env.CHANNEL_URL || CONFIG.CHANNEL_URL;
+}
+
+
+// ============================================================
 // AUTHORIZATION
 // ============================================================
 
 function isAuthorizedSendRequest(request, env) {
   /*
-   * If SEND_SECRET is not configured, /send remains available.
-   *
-   * For a public deployment it is strongly recommended
-   * to configure SEND_SECRET.
-   *
-   * Supported:
+   * Only the Authorization header is accepted:
    *
    * Authorization: Bearer YOUR_SEND_SECRET
    *
-   * OR:
-   *
-   * ?secret=YOUR_SEND_SECRET
+   * A ?secret= query parameter is deliberately not supported,
+   * because URLs end up in logs and browser history.
    */
-
-  if (!env.SEND_SECRET) {
-    return true;
-  }
 
   const authorization =
     request.headers.get("Authorization");
 
-  if (authorization) {
-    const prefix = "Bearer ";
-
-    if (authorization.startsWith(prefix)) {
-      const token =
-        authorization.slice(prefix.length).trim();
-
-      if (token === env.SEND_SECRET) {
-        return true;
-      }
-    }
+  if (!authorization) {
+    return false;
   }
 
-  const url = new URL(request.url);
+  const prefix = "Bearer ";
 
-  const querySecret =
-    url.searchParams.get("secret");
+  if (!authorization.startsWith(prefix)) {
+    return false;
+  }
 
-  return querySecret === env.SEND_SECRET;
+  const token =
+    authorization.slice(prefix.length).trim();
+
+  return timingSafeEqual(token, env.SEND_SECRET);
+}
+
+function timingSafeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") {
+    return false;
+  }
+
+  let mismatch = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+
+  for (let i = 0; i < length; i++) {
+    mismatch |=
+      (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+
+  return mismatch === 0;
+}
+
+
+// ============================================================
+// HTTP HELPERS
+// ============================================================
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+
+  const timeout = setTimeout(
+    () => controller.abort(),
+    CONFIG.REQUEST_TIMEOUT
+  );
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function isRetryableStatus(status) {
+  return status === 429 || status >= 500;
 }
 
 
@@ -213,7 +374,38 @@ function isAuthorizedSendRequest(request, env) {
 // BRS API
 // ============================================================
 
+// In-memory cache shared by requests handled by the same isolate.
+let marketCache = {
+  data: null,
+  expiresAt: 0,
+  promise: null,
+};
+
 async function getMarketData(env) {
+  const now = Date.now();
+
+  if (marketCache.data && now < marketCache.expiresAt) {
+    return marketCache.data;
+  }
+
+  // Deduplicate concurrent requests into a single API call.
+  if (!marketCache.promise) {
+    marketCache.promise = fetchMarketData(env)
+      .then((data) => {
+        marketCache.data = data;
+        marketCache.expiresAt =
+          Date.now() + CONFIG.CACHE_TTL_MS;
+        return data;
+      })
+      .finally(() => {
+        marketCache.promise = null;
+      });
+  }
+
+  return marketCache.promise;
+}
+
+async function fetchMarketData(env) {
   if (!env.BRS_API_KEY) {
     throw new Error(
       "BRS_API_KEY is not configured."
@@ -225,80 +417,82 @@ async function getMarketData(env) {
       env.BRS_API_KEY
     )}`;
 
-  const controller =
-    new AbortController();
+  let lastError;
 
-  const timeout =
-    setTimeout(
-      () => controller.abort(),
-      CONFIG.REQUEST_TIMEOUT
-    );
+  for (
+    let attempt = 0;
+    attempt <= CONFIG.MAX_RETRIES;
+    attempt++
+  ) {
+    if (attempt > 0) {
+      await sleep(600 * 2 ** (attempt - 1));
+    }
 
-  let response;
+    let response;
 
-  try {
-    response = await fetch(apiUrl, {
-      method: "GET",
+    try {
+      response = await fetchWithTimeout(apiUrl, {
+        method: "GET",
 
-      headers: {
-        Accept: "application/json",
-        "User-Agent":
-          "PriceInstant-Worker/3.0",
-      },
+        headers: {
+          Accept: "application/json",
+          "User-Agent":
+            "PriceInstant-Worker/3.1",
+        },
 
-      signal: controller.signal,
+        cf: {
+          cacheTtl: 0,
+          cacheEverything: false,
+        },
+      });
+    } catch (error) {
+      lastError = new Error(
+        error?.name === "AbortError"
+          ? "BRS API request timed out."
+          : `BRS API request failed: ${
+              error?.message || "Unknown error"
+            }`
+      );
+      continue;
+    }
 
-      cf: {
-        cacheTtl: 0,
-        cacheEverything: false,
-      },
-    });
-  } catch (error) {
-    if (error?.name === "AbortError") {
+    if (!response.ok) {
+      lastError = new Error(
+        `BRS API HTTP ${response.status}`
+      );
+
+      if (isRetryableStatus(response.status)) {
+        continue;
+      }
+
+      throw lastError;
+    }
+
+    let data;
+
+    try {
+      data = await response.json();
+    } catch {
       throw new Error(
-        "BRS API request timed out."
+        "BRS API returned invalid JSON."
       );
     }
 
-    throw new Error(
-      `BRS API request failed: ${
-        error?.message || "Unknown error"
-      }`
-    );
-  } finally {
-    clearTimeout(timeout);
+    if (
+      !data ||
+      !Array.isArray(data.gold) ||
+      !Array.isArray(data.currency) ||
+      !Array.isArray(data.cryptocurrency)
+    ) {
+      throw new Error(
+        "Invalid BRS API response."
+      );
+    }
+
+    return data;
   }
 
-  if (!response.ok) {
-    throw new Error(
-      `BRS API HTTP ${response.status}`
-    );
-  }
-
-  let data;
-
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error(
-      "BRS API returned invalid JSON."
-    );
-  }
-
-  if (
-    !data ||
-    !Array.isArray(data.gold) ||
-    !Array.isArray(data.currency) ||
-    !Array.isArray(
-      data.cryptocurrency
-    )
-  ) {
-    throw new Error(
-      "Invalid BRS API response."
-    );
-  }
-
-  return data;
+  throw lastError;
 }
 
 
@@ -316,18 +510,26 @@ async function publishPrices(env) {
   const data =
     await getMarketData(env);
 
-  const message =
-    buildMessage(data);
+  const { text, itemCount } =
+    buildMessage(data, channelUrlOf(env));
+
+  if (itemCount < CONFIG.MIN_ITEMS_TO_PUBLISH) {
+    throw new Error(
+      `Refusing to publish: only ${itemCount} price items found.`
+    );
+  }
+
+  const channel = channelOf(env);
 
   const telegram =
     await sendTelegram(
       env.TELEGRAM_BOT_TOKEN,
-      CONFIG.CHANNEL,
-      message
+      channel,
+      text
     );
 
   return {
-    channel: CONFIG.CHANNEL,
+    channel,
     message_id:
       telegram.result?.message_id || null,
   };
@@ -338,243 +540,52 @@ async function publishPrices(env) {
 // BUILD MESSAGE
 // ============================================================
 
-function buildMessage(data) {
-  const gold =
-    bySymbol(data.gold);
-
-  const currency =
-    bySymbol(data.currency);
-
-  const crypto =
-    bySymbol(data.cryptocurrency);
+function buildMessage(data, channelUrl) {
+  const indexed = {
+    gold: bySymbol(data.gold),
+    currency: bySymbol(data.currency),
+    cryptocurrency: bySymbol(data.cryptocurrency),
+  };
 
   const lines = [];
-
-
-  // ========================================================
-  // HEADER
-  // ========================================================
+  let itemCount = 0;
 
   lines.push(
     "📊 <b>قیمت لحظه‌ای بازار</b>"
   );
 
-  lines.push(
-    "━━━━━━━━━━━━━━━━"
-  );
+  for (const section of SECTIONS) {
+    const sectionLines = [];
 
+    for (const [title, symbol, kind] of section.items) {
+      const line = formatItem(
+        title,
+        indexed[section.source][symbol],
+        kind
+      );
 
-  // ========================================================
-  // CURRENCY
-  // ========================================================
+      if (line) {
+        sectionLines.push(line);
+      }
+    }
 
-  lines.push("");
-  lines.push("💵 <b>ارز</b>");
-  lines.push("");
+    // Skip sections with no usable prices instead of
+    // publishing an empty heading.
+    if (sectionLines.length === 0) {
+      continue;
+    }
 
-  addToman(
-    lines,
-    "🇺🇸 دلار",
-    currency.USD
-  );
+    itemCount += sectionLines.length;
 
-  addToman(
-    lines,
-    "🇪🇺 یورو",
-    currency.EUR
-  );
-
-  addToman(
-    lines,
-    "🇦🇪 درهم امارات",
-    currency.AED
-  );
-
-  addToman(
-    lines,
-    "🇬🇧 پوند",
-    currency.GBP
-  );
-
-  addToman(
-    lines,
-    "🇮🇶 دینار عراق",
-    currency.IQD
-  );
-
-  addToman(
-    lines,
-    "🇹🇷 لیر ترکیه",
-    currency.TRY
-  );
-
-  addToman(
-    lines,
-    "🇨🇳 یوان چین",
-    currency.CNY
-  );
-
-  addToman(
-    lines,
-    "💵 تتر",
-    currency.USDT_IRT
-  );
-
-
-  // ========================================================
-  // GOLD
-  // ========================================================
+    lines.push("");
+    lines.push("━━━━━━━━━━━━━━━━");
+    lines.push(section.title);
+    lines.push("");
+    lines.push(...sectionLines);
+  }
 
   lines.push("");
-  lines.push(
-    "━━━━━━━━━━━━━━━━"
-  );
-
-  lines.push(
-    "🥇 <b>طلا و سکه</b>"
-  );
-
-  lines.push("");
-
-  addToman(
-    lines,
-    "🥇 طلای ۱۸ عیار",
-    gold.IR_GOLD_18K
-  );
-
-  addToman(
-    lines,
-    "🥇 طلای ۲۴ عیار",
-    gold.IR_GOLD_24K
-  );
-
-  addToman(
-    lines,
-    "🥇 طلای آب‌شده",
-    gold.IR_GOLD_MELTED
-  );
-
-  addDollar(
-    lines,
-    "🌍 انس طلا",
-    gold.XAUUSD
-  );
-
-  addToman(
-    lines,
-    "🪙 سکه امامی",
-    gold.IR_COIN_EMAMI
-  );
-
-  addToman(
-    lines,
-    "🪙 سکه بهار آزادی",
-    gold.IR_COIN_BAHAR
-  );
-
-  addToman(
-    lines,
-    "🪙 نیم‌سکه",
-    gold.IR_COIN_HALF
-  );
-
-  addToman(
-    lines,
-    "🪙 ربع‌سکه",
-    gold.IR_COIN_QUARTER
-  );
-
-  addToman(
-    lines,
-    "🪙 سکه یک گرمی",
-    gold.IR_COIN_1G
-  );
-
-
-  // ========================================================
-  // CRYPTOCURRENCY
-  // ========================================================
-
-  lines.push("");
-  lines.push(
-    "━━━━━━━━━━━━━━━━"
-  );
-
-  lines.push(
-    "₿ <b>ارزهای دیجیتال</b>"
-  );
-
-  lines.push("");
-
-  addDollar(
-    lines,
-    "₿ Bitcoin",
-    crypto.BTC
-  );
-
-  addDollar(
-    lines,
-    "♦️ Ethereum",
-    crypto.ETH
-  );
-
-  addDollar(
-    lines,
-    "🟡 BNB",
-    crypto.BNB
-  );
-
-  addDollar(
-    lines,
-    "🟣 Solana",
-    crypto.SOL
-  );
-
-  addDollar(
-    lines,
-    "💧 XRP",
-    crypto.XRP
-  );
-
-  addDollar(
-    lines,
-    "🔵 USDC",
-    crypto.USDC
-  );
-
-  addDollar(
-    lines,
-    "🔺 TRON",
-    crypto.TRX
-  );
-
-  addDollar(
-    lines,
-    "🐕 Dogecoin",
-    crypto.DOGE
-  );
-
-  addDollar(
-    lines,
-    "🔷 Cardano",
-    crypto.ADA
-  );
-
-  addDollar(
-    lines,
-    "🔗 Chainlink",
-    crypto.LINK
-  );
-
-
-  // ========================================================
-  // FOOTER
-  // ========================================================
-
-  lines.push("");
-  lines.push(
-    "━━━━━━━━━━━━━━━━"
-  );
+  lines.push("━━━━━━━━━━━━━━━━");
 
   lines.push(
     `🕐 <b>آخرین بروزرسانی:</b> ${iranTime()}`
@@ -583,10 +594,13 @@ function buildMessage(data) {
   lines.push("");
 
   lines.push(
-    `📈 <a href="${CONFIG.CHANNEL_URL}">PriceInstant</a>`
+    `📈 <a href="${channelUrl}">PriceInstant</a>`
   );
 
-  return lines.join("\n");
+  return {
+    text: lines.join("\n"),
+    itemCount,
+  };
 }
 
 
@@ -615,58 +629,51 @@ function bySymbol(items) {
 
 
 // ============================================================
-// TOMAN PRICE
+// PRICE LINE
 // ============================================================
 
-function addToman(
-  lines,
-  title,
-  item
-) {
+function formatItem(title, item, kind) {
   if (!item) {
-    return;
+    return null;
   }
 
-  const price =
-    Number(item.price);
+  const price = parseNumber(item.price);
 
   if (!Number.isFinite(price)) {
-    return;
+    return null;
   }
 
-  lines.push(
-    `${title}: <b>${formatNumber(
-      price
-    )}</b> تومان ${change(item)}`
-  );
+  if (kind === "usd") {
+    return `${title}: <b>$${formatUSD(price)}</b> ${change(item)}`.trimEnd();
+  }
+
+  return `${title}: <b>${formatNumber(price)}</b> تومان ${change(item)}`.trimEnd();
 }
 
 
 // ============================================================
-// DOLLAR PRICE
+// NUMBER PARSING
 // ============================================================
 
-function addDollar(
-  lines,
-  title,
-  item
-) {
-  if (!item) {
-    return;
+// Accepts numbers as well as strings such as "1,234,500",
+// "۱۲۳۴" or "-1.25%" so a format change in the API does not
+// silently drop items from the message.
+function parseNumber(value) {
+  if (typeof value === "number") {
+    return value;
   }
 
-  const price =
-    Number(item.price);
-
-  if (!Number.isFinite(price)) {
-    return;
+  if (typeof value !== "string") {
+    return NaN;
   }
 
-  lines.push(
-    `${title}: <b>$${formatUSD(
-      price
-    )}</b> ${change(item)}`
-  );
+  const normalized = value
+    .trim()
+    .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+    .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[,٬\s%٪]/g, "");
+
+  return normalized === "" ? NaN : Number(normalized);
 }
 
 
@@ -675,10 +682,7 @@ function addDollar(
 // ============================================================
 
 function change(item) {
-  const value =
-    Number(
-      item?.change_percent
-    );
+  const value = parseNumber(item?.change_percent);
 
   if (!Number.isFinite(value)) {
     return "";
@@ -700,27 +704,39 @@ function change(item) {
 // NUMBER FORMAT
 // ============================================================
 
+const tomanFormatter = new Intl.NumberFormat(
+  "fa-IR",
+  {
+    maximumFractionDigits: 0,
+  }
+);
+
 function formatNumber(value) {
-  return new Intl.NumberFormat(
-    "fa-IR",
-    {
-      maximumFractionDigits: 0,
-    }
-  ).format(value);
+  return tomanFormatter.format(value);
 }
 
-
-// ============================================================
-// USD FORMAT
-// ============================================================
+// Decimal places adapt to the magnitude, so Bitcoin does not
+// show eight decimals while TRON still shows enough precision.
+const usdFormatters = [
+  [1000, 2, 2],
+  [1, 2, 4],
+  [0.01, 4, 6],
+  [0, 6, 8],
+].map(([threshold, min, max]) => ({
+  threshold,
+  formatter: new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: min,
+    maximumFractionDigits: max,
+  }),
+}));
 
 function formatUSD(value) {
-  return new Intl.NumberFormat(
-    "en-US",
-    {
-      maximumFractionDigits: 8,
-    }
-  ).format(value);
+  const { formatter } =
+    usdFormatters.find(
+      ({ threshold }) => Math.abs(value) >= threshold
+    ) || usdFormatters[usdFormatters.length - 1];
+
+  return formatter.format(value);
 }
 
 
@@ -728,23 +744,24 @@ function formatUSD(value) {
 // IRAN TIME
 // ============================================================
 
+const iranTimeFormatter = new Intl.DateTimeFormat(
+  "fa-IR",
+  {
+    timeZone: "Asia/Tehran",
+
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+
+    hour: "2-digit",
+    minute: "2-digit",
+
+    hour12: false,
+  }
+);
+
 function iranTime() {
-  return new Intl.DateTimeFormat(
-    "fa-IR",
-    {
-      timeZone:
-        "Asia/Tehran",
-
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-
-      hour: "2-digit",
-      minute: "2-digit",
-
-      hour12: false,
-    }
-  ).format(new Date());
+  return iranTimeFormatter.format(new Date());
 }
 
 
@@ -760,76 +777,85 @@ async function sendTelegram(
   const url =
     `https://api.telegram.org/bot${token}/sendMessage`;
 
-  const controller =
-    new AbortController();
+  let lastError;
 
-  const timeout =
-    setTimeout(
-      () => controller.abort(),
-      CONFIG.REQUEST_TIMEOUT
-    );
+  for (
+    let attempt = 0;
+    attempt <= CONFIG.MAX_RETRIES;
+    attempt++
+  ) {
+    let response;
 
-  let response;
+    try {
+      response = await fetchWithTimeout(url, {
+        method: "POST",
 
-  try {
-    response = await fetch(url, {
-      method: "POST",
+        headers: {
+          "Content-Type":
+            "application/json",
+        },
 
-      headers: {
-        "Content-Type":
-          "application/json",
-      },
+        body: JSON.stringify({
+          chat_id: channel,
+          text,
 
-      body: JSON.stringify({
-        chat_id: channel,
-        text,
+          parse_mode: "HTML",
 
-        parse_mode: "HTML",
-
-        disable_web_page_preview:
-          true,
-      }),
-
-      signal: controller.signal,
-    });
-  } catch (error) {
-    if (error?.name === "AbortError") {
+          link_preview_options: {
+            is_disabled: true,
+          },
+        }),
+      });
+    } catch (error) {
+      // No retry here: if the request reached Telegram but the
+      // response was lost, retrying would post a duplicate.
       throw new Error(
-        "Telegram request timed out."
+        error?.name === "AbortError"
+          ? "Telegram request timed out."
+          : `Telegram request failed: ${
+              error?.message || "Unknown error"
+            }`
       );
     }
 
-    throw new Error(
-      `Telegram request failed: ${
-        error?.message || "Unknown error"
-      }`
-    );
-  } finally {
-    clearTimeout(timeout);
-  }
+    let data;
 
-  let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(
+        `Telegram returned invalid JSON (HTTP ${response.status})`
+      );
+    }
 
-  try {
-    data =
-      await response.json();
-  } catch {
-    throw new Error(
-      `Telegram returned invalid JSON (HTTP ${response.status})`
-    );
-  }
+    if (response.ok && data.ok) {
+      return data;
+    }
 
-  if (
-    !response.ok ||
-    !data.ok
-  ) {
-    throw new Error(
+    lastError = new Error(
       data.description ||
       `Telegram HTTP ${response.status}`
     );
+
+    if (
+      attempt === CONFIG.MAX_RETRIES ||
+      !isRetryableStatus(response.status)
+    ) {
+      throw lastError;
+    }
+
+    // Honor Telegram's flood-control hint when present.
+    const retryAfter =
+      data.parameters?.retry_after;
+
+    await sleep(
+      retryAfter
+        ? Math.min(retryAfter, 15) * 1000
+        : 600 * 2 ** attempt
+    );
   }
 
-  return data;
+  throw lastError;
 }
 
 
@@ -856,7 +882,8 @@ function safeErrorMessage(error) {
 
 function json(
   data,
-  status = 200
+  status = 200,
+  extraHeaders = {}
 ) {
   return new Response(
     JSON.stringify(
@@ -873,8 +900,20 @@ function json(
 
         "Cache-Control":
           "no-store",
+
+        ...extraHeaders,
       },
     }
   );
 }
-```
+
+function methodNotAllowed(allow) {
+  return json(
+    {
+      ok: false,
+      error: "Method not allowed.",
+    },
+    405,
+    { Allow: allow }
+  );
+}
