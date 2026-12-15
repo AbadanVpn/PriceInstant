@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import worker from "../Worker.js";
+import worker, {
+  buildPriceImageSvg,
+  setImageRenderer,
+} from "../Worker.js";
 
 // TGJU prices are in Rial; dp is the change magnitude and
 // dt its direction ("high" = up, "low" = down).
@@ -54,6 +57,7 @@ const okx = {
 
 let tgjuCalls = 0;
 let telegramBody = null;
+let documentForm = null;
 
 globalThis.fetch = async (url, options = {}) => {
   const href = String(url);
@@ -87,6 +91,14 @@ globalThis.fetch = async (url, options = {}) => {
   }
 
   if (href.includes("api.telegram.org")) {
+    if (href.endsWith("/sendDocument")) {
+      documentForm = options.body;
+      return Response.json({
+        ok: true,
+        result: { message_id: 43 },
+      });
+    }
+
     telegramBody = JSON.parse(options.body);
     return Response.json({
       ok: true,
@@ -196,4 +208,71 @@ test("/prices reuses the in-memory cache", async () => {
   assert.equal(second.status, 200);
 
   assert.equal(tgjuCalls, before);
+});
+
+
+test("price image SVG contains the same prices", () => {
+  const svg = buildPriceImageSvg(
+    {
+      currency: [
+        { symbol: "USD", price: 263900, change_percent: 2.4 },
+      ],
+      gold: [
+        {
+          symbol: "IR_GOLD_18K",
+          price: 26038800,
+          change_percent: -1.16,
+        },
+      ],
+      cryptocurrency: [
+        { symbol: "BTC", price: 81601, change_percent: -1.8 },
+      ],
+    },
+    "@PriceInstant"
+  );
+
+  assert.match(svg, /قیمت لحظه‌ای بازار/);
+  assert.match(svg, /دلار/);
+  assert.match(svg, /۲۶۳٬۹۰۰ تومان/);
+  assert.match(svg, /▲ \+2\.40%/);
+  assert.match(svg, /▼ -1\.16%/);
+  assert.match(svg, /Bitcoin/);
+  assert.match(svg, /\$81,601/);
+  assert.match(svg, /@PriceInstant/);
+  assert.doesNotMatch(svg, /🇺🇸|🥇|₿/);
+});
+
+test("/send follows the message with a PNG document", async () => {
+  setImageRenderer(async () =>
+    new Uint8Array([137, 80, 78, 71])
+  );
+
+  try {
+    const res = await worker.fetch(
+      request("/send", {
+        method: "POST",
+        headers: { Authorization: "Bearer s3cret" },
+      }),
+      env
+    );
+
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.message_id, 42);
+    assert.equal(body.image_message_id, 43);
+
+    assert.ok(documentForm instanceof FormData);
+    assert.equal(documentForm.get("chat_id"), "@PriceInstant");
+
+    const file = documentForm.get("document");
+    assert.equal(file.type, "image/png");
+    assert.match(file.name, /^PriceInstant-\d+\.png$/);
+
+    const reply = JSON.parse(
+      documentForm.get("reply_parameters")
+    );
+    assert.equal(reply.message_id, 42);
+  } finally {
+    setImageRenderer(null);
+  }
 });

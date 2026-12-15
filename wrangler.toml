@@ -1,19 +1,24 @@
-# Optional Wrangler configuration.
-# The Worker can still be deployed by pasting Worker.js into the
-# Cloudflare dashboard; this file is only needed for `wrangler deploy`.
+# Wrangler configuration.
+# Build first (bundles src/index.js + Worker.js and copies the
+# resvg wasm module into dist/), then deploy:
+#   npm install
+#   npm run deploy
 #
 # Secrets are NOT stored here. Set them with:
 #   wrangler secret put TELEGRAM_BOT_TOKEN
 #   wrangler secret put SEND_SECRET
 
 name = "priceinstant"
-main = "Worker.js"
+main = "dist/worker.js"
 compatibility_date = "2025-06-01"
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
 
 [triggers]
 crons = ["*/5 * * * *"]
 
-# Optional overrides (defaults are @PriceInstant):
+# Optional override (default is @PriceInstant):
 # [vars]
 # CHANNEL = "@YourChannel"
-# CHANNEL_URL = "https://t.me/YourChannel"

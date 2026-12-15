@@ -31,6 +31,7 @@
 * 🔒 محافظت از Endpoint ارسال دستی با `SEND_SECRET` (بدون آن `/send` غیرفعال است)
 * ♻️ تلاش مجدد خودکار هنگام خطای موقت منبع قیمت یا Telegram
 * 🌙 بعد از بسته شدن بازار ایران، درصد تغییر آخرین روز معاملاتی نمایش داده می‌شود (نه صفر)
+* 🖼️ ارسال خودکار عکس PNG قیمت‌ها به‌صورت فایل زیر هر پیام، برای دانلود و استفاده مجدد
 * 🗄️ کش ۶۰ ثانیه‌ای قیمت‌ها
 
 ---
@@ -42,13 +43,22 @@
 ```text
 PriceInstant/
 ├── Worker.js        # منطق اصلی Worker
-├── wrangler.toml    # تنظیمات اختیاری Wrangler و Cron
-├── package.json     # فقط برای اجرای تست‌ها
+├── src/
+│   ├── index.js     # نقطه ورود Worker
+│   ├── image.js     # ساخت عکس PNG با resvg-wasm
+│   └── fonts.js     # فونت‌های subset شده برای عکس
+├── wrangler.toml    # تنظیمات Wrangler و Cron
+├── package.json     # Build و تست‌ها
 └── test/
     └── worker.test.mjs
 ```
 
-تمام منطق برنامه در فایل `Worker.js` قرار دارد.
+منطق اصلی در `Worker.js` است و ساخت عکس PNG در `src/image.js` انجام می‌شود. برای Deploy:
+
+```bash
+npm install
+npm run deploy
+```
 
 جریان کار:
 
@@ -649,13 +659,17 @@ const CONFIG = {
 ```text
 PriceInstant/
 ├── Worker.js
+├── src/
+│   ├── index.js
+│   ├── image.js
+│   └── fonts.js
 ├── wrangler.toml
 ├── package.json
 └── test/
     └── worker.test.mjs
 ```
 
-برای اجرای Worker فقط `Worker.js` لازم است؛ بقیه فایل‌ها برای Deploy با Wrangler و اجرای تست‌ها (`npm test`) هستند.
+برای Deploy با Wrangler از `npm run deploy` استفاده کنید؛ تست‌ها با `npm test` اجرا می‌شوند. عکس قیمت‌ها همچنین از مسیر `/image.png` قابل دریافت است.
 
 ---
 
@@ -705,7 +719,7 @@ Authorization: Bearer YOUR_SEND_SECRET
         ↓
 2. Create Cloudflare Worker
         ↓
-3. Copy Worker.js
+3. npm install && npm run deploy
         ↓
 4. Deploy
         ↓

@@ -1,1 +1,17 @@
-{"name":"priceinstant","private":true,"scripts":{"test":"node --test"},"type":"module"}
+{
+  "name": "priceinstant",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "esbuild src/index.js --bundle --format=esm --platform=neutral --external:*.wasm --external:./fonts.js --outfile=dist/worker.js && cp node_modules/@resvg/resvg-wasm/index_bg.wasm dist/index_bg.wasm && cp src/fonts.js dist/fonts.js && sed -i 's|@resvg/resvg-wasm/index_bg.wasm|./index_bg.wasm|g' dist/worker.js",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "^2.6.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "wrangler": "^4.0.0"
+  }
+}

@@ -116,6 +116,22 @@ const SECTIONS = [
 
 
 // ============================================================
+// PRICE IMAGE
+// ============================================================
+
+// The PNG renderer (resvg-wasm) lives in src/image.js and is
+// injected by src/index.js, so this file stays dependency-free
+// and testable on its own. When set, every published message
+// is followed by a PNG file of the same prices that channel
+// members can download and reuse.
+let imageRenderer = null;
+
+export function setImageRenderer(renderer) {
+  imageRenderer = renderer;
+}
+
+
+// ============================================================
 // WORKER
 // ============================================================
 
@@ -139,6 +155,47 @@ export default {
         schedule: CONFIG.SCHEDULE,
         time: new Date().toISOString(),
       });
+    }
+
+
+    // ========================================================
+    // PRICE IMAGE (PNG)
+    // ========================================================
+
+    if (url.pathname === "/image.png") {
+      if (request.method !== "GET") {
+        return methodNotAllowed("GET");
+      }
+
+      if (!imageRenderer) {
+        return json(
+          { ok: false, error: "Image renderer is not available." },
+          501
+        );
+      }
+
+      try {
+        const data = await getMarketData(env);
+        const png = await imageRenderer(data, channelOf(env));
+
+        return new Response(png, {
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control":
+              `public, max-age=${CONFIG.CACHE_TTL_MS / 1000}`,
+          },
+        });
+      } catch (error) {
+        console.error(
+          "PriceInstant image error:",
+          safeErrorMessage(error)
+        );
+
+        return json(
+          { ok: false, error: "Failed to generate image." },
+          502
+        );
+      }
     }
 
 
@@ -784,10 +841,39 @@ async function publishPrices(env) {
       text
     );
 
+  const messageId =
+    telegram.result?.message_id || null;
+
+  // Follow the message with a downloadable PNG of the same
+  // prices. A failure here must not fail the publish (the
+  // message is already posted; retrying would duplicate it).
+  let imageMessageId = null;
+
+  if (imageRenderer) {
+    try {
+      const png = await imageRenderer(data, channel);
+
+      const document = await sendTelegramDocument(
+        env.TELEGRAM_BOT_TOKEN,
+        channel,
+        png,
+        messageId
+      );
+
+      imageMessageId =
+        document.result?.message_id || null;
+    } catch (error) {
+      console.error(
+        "PriceInstant image publish error:",
+        safeErrorMessage(error)
+      );
+    }
+  }
+
   return {
     channel,
-    message_id:
-      telegram.result?.message_id || null,
+    message_id: messageId,
+    image_message_id: imageMessageId,
   };
 }
 
@@ -863,6 +949,230 @@ function buildMessage(data, channel) {
     text: lines.join("\n"),
     itemCount,
   };
+}
+
+
+// ============================================================
+// PRICE IMAGE SVG
+// ============================================================
+
+// Builds an SVG table of the same prices as the message.
+// src/image.js rasterizes it to PNG with resvg-wasm. Emoji
+// are omitted (no emoji font in the renderer); direction is
+// shown with colored triangles instead. Name, price and
+// change are separate columns so RTL/LTR text never mixes
+// inside one element.
+export function buildPriceImageSvg(data, channel) {
+  const indexed = {
+    gold: bySymbol(data.gold),
+    currency: bySymbol(data.currency),
+    cryptocurrency: bySymbol(data.cryptocurrency),
+  };
+
+  const width = 1080;
+  const rowHeight = 48;
+  const parts = [];
+  let y = 0;
+
+  const sections = [];
+
+  for (const section of SECTIONS) {
+    const rows = [];
+
+    for (const [title, symbol, kind] of section.items) {
+      const item = indexed[section.source][symbol];
+      const price = parseNumber(item?.price);
+
+      if (Number.isFinite(price)) {
+        rows.push({ title, item, kind, price });
+      }
+    }
+
+    if (rows.length > 0) {
+      sections.push({ section, rows });
+    }
+  }
+
+  const headerHeight = 190;
+  const footerHeight = 120;
+  const sectionHeight = (rows) => 78 + rows.length * rowHeight;
+  const height =
+    headerHeight +
+    sections.reduce(
+      (sum, { rows }) => sum + sectionHeight(rows),
+      0
+    ) +
+    footerHeight;
+
+  parts.push(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">` +
+      `<stop offset="0" stop-color="#0a1128"/>` +
+      `<stop offset="1" stop-color="#12264f"/></linearGradient></defs>`,
+    `<rect width="${width}" height="${height}" fill="url(#bg)"/>`
+  );
+
+  // Header
+  y = 92;
+  parts.push(
+    text(width / 2, y, "قیمت لحظه‌ای بازار", {
+      size: 58,
+      weight: "bold",
+      fill: "#ffffff",
+      anchor: "middle",
+      rtl: true,
+    })
+  );
+  y += 56;
+  parts.push(
+    text(width / 2, y, `آخرین بروزرسانی: ${iranTime()}`, {
+      size: 30,
+      fill: "#94a3b8",
+      anchor: "middle",
+      rtl: true,
+    })
+  );
+  y += 42;
+
+  for (const { section, rows } of sections) {
+    const title = section.title
+      .replace(/<[^>]*>/g, "")
+      .replace(/^[^\p{L}\p{N}]+/u, "")
+      .trim();
+
+    y += 52;
+    parts.push(
+      text(width - 64, y, title, {
+        size: 40,
+        weight: "bold",
+        fill: "#facc15",
+        anchor: "end",
+        rtl: true,
+      }),
+      `<line x1="64" y1="${y + 18}" x2="${width - 64}" y2="${y + 18}" stroke="#facc15" stroke-opacity="0.35" stroke-width="2"/>`
+    );
+    y += 26;
+
+    rows.forEach(({ title: itemTitle, item, kind, price }, i) => {
+      const rowY = y + i * rowHeight;
+      const baseline = rowY + 36;
+
+      if (i % 2 === 0) {
+        parts.push(
+          `<rect x="48" y="${rowY + 2}" width="${width - 96}" height="${rowHeight - 4}" rx="10" fill="#ffffff" fill-opacity="0.05"/>`
+        );
+      }
+
+      const name = itemTitle
+        .replace(/^[^\p{L}\p{N}]+/u, "")
+        .trim();
+      const isLatin = /^[A-Za-z]/.test(name);
+
+      parts.push(
+        text(width - 72, baseline, name, {
+          size: 33,
+          fill: "#e2e8f0",
+          anchor: "end",
+          rtl: !isLatin,
+          family: isLatin ? "DejaVu Sans" : undefined,
+          weight: isLatin ? "bold" : undefined,
+        })
+      );
+
+      if (kind === "usd") {
+        parts.push(
+          text(660, baseline, `$${formatUSD(price)}`, {
+            size: 33,
+            weight: "bold",
+            fill: "#ffffff",
+            anchor: "end",
+            family: "DejaVu Sans",
+          })
+        );
+      } else {
+        parts.push(
+          text(660, baseline, `${formatNumber(price)} تومان`, {
+            size: 33,
+            weight: "bold",
+            fill: "#ffffff",
+            anchor: "end",
+            rtl: true,
+          })
+        );
+      }
+
+      const value = parseNumber(item?.change_percent);
+
+      if (Number.isFinite(value)) {
+        const label =
+          value > 0
+            ? `▲ +${value.toFixed(2)}%`
+            : value < 0
+              ? `▼ ${value.toFixed(2)}%`
+              : "● 0.00%";
+        const fill =
+          value > 0
+            ? "#22c55e"
+            : value < 0
+              ? "#ef4444"
+              : "#94a3b8";
+
+        parts.push(
+          text(72, baseline, label, {
+            size: 30,
+            weight: "bold",
+            fill,
+            family: "DejaVu Sans",
+          })
+        );
+      }
+    });
+
+    y += rows.length * rowHeight;
+  }
+
+  // Footer
+  const handle = String(channel).replace(/^@/, "");
+  parts.push(
+    text(width / 2, height - 48, `@${handle}`, {
+      size: 38,
+      weight: "bold",
+      fill: "#facc15",
+      anchor: "middle",
+      family: "DejaVu Sans",
+    }),
+    "</svg>"
+  );
+
+  return parts.join("\n");
+}
+
+function text(x, y, content, options = {}) {
+  const {
+    size = 32,
+    weight,
+    fill = "#ffffff",
+    anchor = "start",
+    rtl = false,
+    family = "Noto Kufi Arabic",
+  } = options;
+
+  return (
+    `<text x="${x}" y="${y}" font-family="${family}" ` +
+    `font-size="${size}"` +
+    (weight ? ` font-weight="${weight}"` : "") +
+    ` fill="${fill}" text-anchor="${anchor}"` +
+    (rtl ? ` direction="rtl"` : "") +
+    `>${escapeXml(content)}</text>`
+  );
+}
+
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 
@@ -1177,4 +1487,73 @@ function methodNotAllowed(allow) {
     405,
     { Allow: allow }
   );
+}
+
+
+// Sends the price image as an uncompressed PNG document,
+// replying to the price message so it sits right below it.
+async function sendTelegramDocument(
+  token,
+  channel,
+  png,
+  replyToMessageId
+) {
+  const url =
+    `https://api.telegram.org/bot${token}/sendDocument`;
+
+  const stamp = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tehran",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })
+    .format(new Date())
+    .replace(/[^0-9]/g, "");
+
+  const form = new FormData();
+  form.append("chat_id", channel);
+  form.append(
+    "document",
+    new Blob([png], { type: "image/png" }),
+    `PriceInstant-${stamp}.png`
+  );
+  form.append(
+    "caption",
+    "📊 عکس قیمت‌های لحظه‌ای بازار؛ برای استفاده دانلود کنید"
+  );
+  form.append("disable_notification", "true");
+
+  if (replyToMessageId) {
+    form.append(
+      "reply_parameters",
+      JSON.stringify({ message_id: replyToMessageId })
+    );
+  }
+
+  const response = await fetchWithTimeout(url, {
+    method: "POST",
+    body: form,
+  });
+
+  let data;
+
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(
+      `Telegram returned invalid JSON (HTTP ${response.status})`
+    );
+  }
+
+  if (!response.ok || !data.ok) {
+    throw new Error(
+      data.description ||
+        `Telegram HTTP ${response.status}`
+    );
+  }
+
+  return data;
 }
