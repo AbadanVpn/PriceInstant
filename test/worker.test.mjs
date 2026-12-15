@@ -169,12 +169,16 @@ test("/send publishes in the requested template format", async () => {
   assert.match(text, /🔵 USDC: <b>\$0\.9998<\/b> ⚪️ 0\.00%/);
   assert.match(text, /🐕 Dogecoin: <b>\$0\.0818<\/b>/);
 
-  // Footer is the update time only, no channel link.
+  // Footer: update time, blank line, channel name.
   assert.match(
-    lines[lines.length - 1],
+    lines[lines.length - 3],
     /^🕐 <b>آخرین بروزرسانی:<\/b> /
   );
-  assert.doesNotMatch(text, /t\.me/);
+  assert.equal(lines[lines.length - 2], "");
+  assert.equal(
+    lines[lines.length - 1],
+    '📈 <a href="https://t.me/PriceInstant">@PriceInstant</a>'
+  );
 
   assert.equal(
     telegramBody.link_preview_options.is_disabled,

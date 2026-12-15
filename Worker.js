@@ -767,7 +767,7 @@ async function publishPrices(env) {
     await getMarketData(env);
 
   const { text, itemCount } =
-    buildMessage(data);
+    buildMessage(data, channelOf(env));
 
   if (itemCount < CONFIG.MIN_ITEMS_TO_PUBLISH) {
     throw new Error(
@@ -796,7 +796,7 @@ async function publishPrices(env) {
 // BUILD MESSAGE
 // ============================================================
 
-function buildMessage(data) {
+function buildMessage(data, channel) {
   const indexed = {
     gold: bySymbol(data.gold),
     currency: bySymbol(data.currency),
@@ -850,6 +850,13 @@ function buildMessage(data) {
 
   lines.push(
     `🕐 <b>آخرین بروزرسانی:</b> ${iranTime()}`
+  );
+
+  lines.push("");
+
+  const handle = String(channel).replace(/^@/, "");
+  lines.push(
+    `📈 <a href="https://t.me/${handle}">@${handle}</a>`
   );
 
   return {
