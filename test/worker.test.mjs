@@ -11,7 +11,7 @@ const tgju = {
     price_eur: { p: "2,943,300", dp: 1.99, dt: "high" },
     price_aed: { p: "722,020", dp: 2.82, dt: "high" },
     price_gbp: { p: "3,475,500", dp: 2.01, dt: "high" },
-    price_iqd: { p: "1,720", dp: 0.58, dt: "low" },
+    price_iqd: { p: "1,720", dp: 0, dt: "" },
     price_try: { p: "53,400", dp: 2.1, dt: "high" },
     price_cny: { p: "396,000", dp: 2.56, dt: "high" },
     "crypto-tether-irr": { p: "2,642,600", dp: 2.42, dt: "high" },
@@ -57,6 +57,25 @@ let telegramBody = null;
 
 globalThis.fetch = async (url, options = {}) => {
   const href = String(url);
+
+  if (href.includes("summary-table-data")) {
+    // Last trading day's change, used when the live feed
+    // reports 0% after the market closes.
+    return Response.json({
+      data: [
+        [
+          "1,730",
+          "1,715",
+          "1,735",
+          "1,720",
+          '<span class="low" dir="ltr">10</span>',
+          '<span class="low" dir="ltr">0.58%</span>',
+          "2026/12/15",
+          "1405/09/24",
+        ],
+      ],
+    });
+  }
 
   if (href.includes("tgju.org")) {
     tgjuCalls++;

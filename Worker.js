@@ -35,6 +35,12 @@ const CONFIG = {
     "https://call.tgju.org/ajax.json",
   ],
 
+  // TGJU daily history, used after the Iranian market closes:
+  // the live feed resets the change to 0 at midnight, so the
+  // last trading day's change is read from here instead.
+  TGJU_HISTORY_URL:
+    "https://api.tgju.org/v1/market/indicator/summary-table-data",
+
   // OKX public spot tickers (no API key needed).
   OKX_URL:
     "https://www.okx.com/api/v5/market/tickers?instType=SPOT",
@@ -462,6 +468,9 @@ async function fetchMarketData() {
   const currency = mapTgjuItems(tgju, TGJU_CURRENCY, 10);
   const gold = mapTgjuItems(tgju, TGJU_GOLD, 10);
 
+  await applyLastCloseChanges(currency, TGJU_CURRENCY);
+  await applyLastCloseChanges(gold, TGJU_GOLD);
+
   const ounce = tgjuItem(tgju, "ons", 1);
   if (ounce) {
     gold.push({ symbol: "XAUUSD", ...ounce });
@@ -473,6 +482,101 @@ async function fetchMarketData() {
     cryptocurrency:
       crypto || mapTgjuItems(tgju, TGJU_CRYPTO, 1),
   };
+}
+
+// When the Iranian market is closed, TGJU's live feed reports
+// a 0% change. In that case show the last trading day's change
+// (the change at market close) from TGJU's daily history.
+const historyChangeCache = new Map();
+
+async function applyLastCloseChanges(items, mapping) {
+  const pending = items.filter(
+    (item) => !item.change_percent
+  );
+
+  await Promise.all(
+    pending.map(async (item) => {
+      const change = await fetchHistoryChange(
+        mapping[item.symbol],
+        item.price * 10
+      ).catch((error) => {
+        console.error(
+          "PriceInstant TGJU history error:",
+          safeErrorMessage(error)
+        );
+        return null;
+      });
+
+      if (change !== null) {
+        item.change_percent = change;
+      }
+    })
+  );
+}
+
+async function fetchHistoryChange(key, livePriceRial) {
+  if (!key) {
+    return null;
+  }
+
+  const cacheKey = `${key}:${livePriceRial}`;
+  const cached = historyChangeCache.get(cacheKey);
+
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.change;
+  }
+
+  const url =
+    `${CONFIG.TGJU_HISTORY_URL}/${key}` +
+    "?lang=fa&start=0&length=2" +
+    "&order_col=timestamp&order_dir=desc";
+
+  const data = await fetchJsonWithRetry(url, "TGJU history", {
+    Accept: "application/json",
+    "User-Agent":
+      "Mozilla/5.0 (compatible; PriceInstant-Worker/3.2)",
+    Referer: "https://www.tgju.org/",
+  });
+
+  // Daily rows: [open, low, high, close, change, change_pct,
+  // date, jalali]. change_pct is an HTML span whose class
+  // ("high"/"low") carries the direction. TGJU's history
+  // backends occasionally lag a day, so prefer the row whose
+  // close matches the live (last) price.
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  const row =
+    rows.find((r) => {
+      const close = parseNumber(r?.[3]);
+      return (
+        Number.isFinite(close) &&
+        Math.abs(close - livePriceRial) <=
+          Math.max(1, livePriceRial * 0.001)
+      );
+    }) || rows[0];
+  const cell = row?.[5];
+
+  if (typeof cell !== "string") {
+    return null;
+  }
+
+  const magnitude = parseNumber(
+    cell.replace(/<[^>]*>/g, "")
+  );
+
+  if (!Number.isFinite(magnitude)) {
+    return null;
+  }
+
+  const change = cell.includes('class="low"')
+    ? -magnitude
+    : magnitude;
+
+  historyChangeCache.set(cacheKey, {
+    change,
+    expiresAt: Date.now() + 5 * 60_000,
+  });
+
+  return change;
 }
 
 function mapTgjuItems(current, mapping, divisor) {
