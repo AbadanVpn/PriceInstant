@@ -1025,11 +1025,10 @@ export function buildPriceImageSvg(data, channel) {
   );
   y += 56;
   parts.push(
-    text(width / 2, y, `آخرین بروزرسانی: ${iranTime()}`, {
+    text(width / 2, y, iranTime(), {
       size: 30,
       fill: "#94a3b8",
       anchor: "middle",
-      rtl: true,
     })
   );
   y += 42;
