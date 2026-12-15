@@ -1,0 +1,20 @@
+# Optional Wrangler configuration.
+# The Worker can still be deployed by pasting Worker.js into the
+# Cloudflare dashboard; this file is only needed for `wrangler deploy`.
+#
+# Secrets are NOT stored here. Set them with:
+#   wrangler secret put BRS_API_KEY
+#   wrangler secret put TELEGRAM_BOT_TOKEN
+#   wrangler secret put SEND_SECRET
+
+name = "priceinstant"
+main = "Worker.js"
+compatibility_date = "2025-06-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Optional overrides (defaults are @PriceInstant):
+# [vars]
+# CHANNEL = "@YourChannel"
+# CHANNEL_URL = "https://t.me/YourChannel"
