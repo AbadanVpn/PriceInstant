@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="PriceInstant — قیمت لحظه‌ای ارز، طلا، سکه و رمزارز" width="100%">
+</p>
+
 # 📊 PriceInstant — Telegram Market Price Bot
 
 یک **Cloudflare Worker** سبک و بدون نیاز به سرور برای دریافت قیمت لحظه‌ای **طلا، ارز، سکه و ارزهای دیجیتال** از TGJU و OKX و انتشار خودکار آن در کانال تلگرام.
