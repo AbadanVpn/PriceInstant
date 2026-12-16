@@ -850,23 +850,37 @@ async function publishPrices(env) {
   let imageMessageId = null;
 
   if (imageRenderer) {
-    try {
-      const png = await imageRenderer(data, channel);
+    // Retry the render+send a few times: occasional transient
+    // failures (Telegram 429/5xx, render hiccups) otherwise
+    // leave a price post without its image.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const png = await imageRenderer(data, channel);
 
-      const document = await sendTelegramDocument(
-        env.TELEGRAM_BOT_TOKEN,
-        channel,
-        png,
-        messageId
-      );
+        const document = await sendTelegramDocument(
+          env.TELEGRAM_BOT_TOKEN,
+          channel,
+          png,
+          messageId
+        );
 
-      imageMessageId =
-        document.result?.message_id || null;
-    } catch (error) {
-      console.error(
-        "PriceInstant image publish error:",
-        safeErrorMessage(error)
-      );
+        imageMessageId =
+          document.result?.message_id || null;
+        break;
+      } catch (error) {
+        console.error(
+          `PriceInstant image publish error (attempt ${attempt + 1}/3):`,
+          safeErrorMessage(error)
+        );
+
+        // A lost response may mean the document actually
+        // arrived; do not risk a duplicate image.
+        if (error?.retryable === false || attempt === 2) {
+          break;
+        }
+
+        await sleep(2000 * (attempt + 1));
+      }
     }
   }
 
@@ -1570,10 +1584,24 @@ async function sendTelegramDocument(
     );
   }
 
-  const response = await fetchWithTimeout(url, {
-    method: "POST",
-    body: form,
-  });
+  let response;
+
+  try {
+    response = await fetchWithTimeout(url, {
+      method: "POST",
+      body: form,
+    });
+  } catch (error) {
+    const wrapped = new Error(
+      error?.name === "AbortError"
+        ? "Telegram document request timed out."
+        : `Telegram document request failed: ${
+            error?.message || "Unknown error"
+          }`
+    );
+    wrapped.retryable = false;
+    throw wrapped;
+  }
 
   let data;
 
@@ -1586,10 +1614,15 @@ async function sendTelegramDocument(
   }
 
   if (!response.ok || !data.ok) {
-    throw new Error(
+    const error = new Error(
       data.description ||
         `Telegram HTTP ${response.status}`
     );
+    // Telegram answered, so nothing was posted; safe to retry
+    // rate limits and server errors.
+    error.retryable =
+      response.status === 429 || response.status >= 500;
+    throw error;
   }
 
   return data;
