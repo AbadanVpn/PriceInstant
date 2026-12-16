@@ -296,6 +296,57 @@ export default {
     }
 
 
+// ========================================================
+    // PUBLISH IMAGE (internal, via service binding)
+    // ========================================================
+
+    if (url.pathname === "/publish-image") {
+      if (request.method !== "POST") {
+        return methodNotAllowed("POST");
+      }
+
+      if (!env.SEND_SECRET) {
+        return json(
+          { ok: false, error: "Manual send is disabled." },
+          503
+        );
+      }
+
+      if (!isAuthorizedSendRequest(request, env)) {
+        return json(
+          { ok: false, error: "Unauthorized." },
+          401
+        );
+      }
+
+      try {
+        const body = await request.json().catch(() => ({}));
+        const data = await getMarketData(env);
+        const imageMessageId = await publishImage(
+          env,
+          data,
+          channelOf(env),
+          body.message_id || null
+        );
+
+        return json({
+          ok: true,
+          image_message_id: imageMessageId,
+        });
+      } catch (error) {
+        console.error(
+          "PriceInstant /publish-image error:",
+          safeErrorMessage(error)
+        );
+
+        return json(
+          { ok: false, error: "Failed to publish image." },
+          500
+        );
+      }
+    }
+
+
     // ========================================================
     // DEFAULT
     // ========================================================
