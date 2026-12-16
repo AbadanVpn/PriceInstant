@@ -136,7 +136,7 @@ export function setImageRenderer(renderer) {
 // ============================================================
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     // ========================================================
@@ -273,7 +273,7 @@ export default {
       }
 
       try {
-        const result = await publishPrices(env);
+        const result = await publishPrices(env, ctx);
 
         return json({
           ok: true,
@@ -329,7 +329,7 @@ export default {
 
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(
-      publishPrices(env)
+      publishPrices(env, ctx)
         .then((result) => {
           console.log(
             "PriceInstant sent:",
@@ -813,7 +813,7 @@ async function fetchJsonWithRetry(url, label, headers) {
 // PUBLISH
 // ============================================================
 
-async function publishPrices(env) {
+async function publishPrices(env, ctx) {
   if (!env.TELEGRAM_BOT_TOKEN) {
     throw new Error(
       "TELEGRAM_BOT_TOKEN is not configured."
@@ -845,50 +845,93 @@ async function publishPrices(env) {
     telegram.result?.message_id || null;
 
   // Follow the message with a downloadable PNG of the same
-  // prices. A failure here must not fail the publish (the
-  // message is already posted; retrying would duplicate it).
+  // prices. Rendering the PNG is CPU-heavy and occasionally
+  // exceeded the Worker's CPU budget when done in the same
+  // invocation as fetching prices and sending the message,
+  // which left the post without its image. So hand the image
+  // to a separate invocation of this Worker (service binding)
+  // with its own CPU budget; fall back to inline rendering
+  // when the binding is unavailable (e.g. in tests).
   let imageMessageId = null;
+  let imageDeferred = false;
 
-  if (imageRenderer) {
-    // Retry the render+send a few times: occasional transient
-    // failures (Telegram 429/5xx, render hiccups) otherwise
-    // leave a price post without its image.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const png = await imageRenderer(data, channel);
-
-        const document = await sendTelegramDocument(
-          env.TELEGRAM_BOT_TOKEN,
-          channel,
-          png,
-          messageId
-        );
-
-        imageMessageId =
-          document.result?.message_id || null;
-        break;
-      } catch (error) {
-        console.error(
-          `PriceInstant image publish error (attempt ${attempt + 1}/3):`,
-          safeErrorMessage(error)
-        );
-
-        // A lost response may mean the document actually
-        // arrived; do not risk a duplicate image.
-        if (error?.retryable === false || attempt === 2) {
-          break;
-        }
-
-        await sleep(2000 * (attempt + 1));
-      }
-    }
+  if (imageRenderer && env.SELF && ctx && env.SEND_SECRET) {
+    imageDeferred = true;
+    ctx.waitUntil(
+      env.SELF.fetch("https://priceinstant.internal/publish-image", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${env.SEND_SECRET}`,
+        },
+        body: JSON.stringify({ message_id: messageId }),
+      })
+        .then(async (response) => {
+          const result = await response.json().catch(() => ({}));
+          console.log(
+            "PriceInstant image sent:",
+            JSON.stringify(result)
+          );
+        })
+        .catch((error) => {
+          console.error(
+            "PriceInstant image publish error:",
+            safeErrorMessage(error)
+          );
+        })
+    );
+  } else if (imageRenderer) {
+    imageMessageId = await publishImage(
+      env,
+      data,
+      channel,
+      messageId
+    );
   }
 
   return {
     channel,
     message_id: messageId,
     image_message_id: imageMessageId,
+    image_deferred: imageDeferred,
   };
+}
+
+
+
+// Renders the price PNG and sends it as a document replying
+// to the price message, retrying transient failures. Returns
+// the image message id, or null if every attempt failed.
+async function publishImage(env, data, channel, messageId) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const png = await imageRenderer(data, channel);
+
+      const document = await sendTelegramDocument(
+        env.TELEGRAM_BOT_TOKEN,
+        channel,
+        png,
+        messageId
+      );
+
+      return document.result?.message_id || null;
+    } catch (error) {
+      console.error(
+        `PriceInstant image publish error (attempt ${attempt + 1}/3):`,
+        safeErrorMessage(error)
+      );
+
+      // A lost response may mean the document actually
+      // arrived; do not risk a duplicate image.
+      if (error?.retryable === false || attempt === 2) {
+        return null;
+      }
+
+      await sleep(2000 * (attempt + 1));
+    }
+  }
+
+  return null;
 }
 
 
