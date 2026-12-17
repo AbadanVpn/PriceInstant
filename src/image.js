@@ -8,9 +8,7 @@ import wasm from "@resvg/resvg-wasm/index_bg.wasm";
 import { buildPriceImageSvg } from "../Worker.js";
 import {
   VAZIR_EXTRABOLD,
-  VAZIR_BOLD,
   VAZIR_MEDIUM,
-  VAZIR_REGULAR,
   DEJAVU_BOLD,
 } from "./fonts.js";
 
@@ -27,11 +25,12 @@ function base64ToBytes(base64) {
   return bytes;
 }
 
+// Only the weights the SVG actually needs: decoding and
+// parsing fewer fonts keeps each invocation inside the
+// Worker's CPU budget (exceededCpu was dropping images).
 const fontBuffers = [
   base64ToBytes(VAZIR_EXTRABOLD),
-  base64ToBytes(VAZIR_BOLD),
   base64ToBytes(VAZIR_MEDIUM),
-  base64ToBytes(VAZIR_REGULAR),
   base64ToBytes(DEJAVU_BOLD),
 ];
 
@@ -45,6 +44,10 @@ export async function renderPricePng(data, channel) {
   const svg = buildPriceImageSvg(data, channel);
 
   const resvg = new Resvg(svg, {
+    // Render narrower than the 1080-wide SVG: rasterizing
+    // and PNG-encoding fewer pixels is the biggest CPU saving,
+    // and 760px is still crisp on phones.
+    fitTo: { mode: "width", value: 760 },
     font: {
       fontBuffers,
       defaultFontFamily: "Vazirmatn",

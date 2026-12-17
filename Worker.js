@@ -909,27 +909,47 @@ async function publishPrices(env, ctx) {
   if (imageRenderer && env.SELF && ctx && env.SEND_SECRET) {
     imageDeferred = true;
     ctx.waitUntil(
-      env.SELF.fetch("https://priceinstant.internal/publish-image", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${env.SEND_SECRET}`,
-        },
-        body: JSON.stringify({ message_id: messageId }),
-      })
-        .then(async (response) => {
-          const result = await response.json().catch(() => ({}));
-          console.log(
-            "PriceInstant image sent:",
-            JSON.stringify(result)
-          );
-        })
-        .catch((error) => {
-          console.error(
-            "PriceInstant image publish error:",
-            safeErrorMessage(error)
-          );
-        })
+      (async () => {
+        // Each attempt is a fresh invocation with its own CPU
+        // budget, so retrying here also recovers from an
+        // exceededCpu kill inside /publish-image.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const response = await env.SELF.fetch(
+              "https://priceinstant.internal/publish-image",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${env.SEND_SECRET}`,
+                },
+                body: JSON.stringify({ message_id: messageId }),
+              }
+            );
+            const result = await response
+              .json()
+              .catch(() => ({}));
+
+            console.log(
+              "PriceInstant image sent:",
+              JSON.stringify(result)
+            );
+
+            if (result.image_message_id) {
+              return;
+            }
+          } catch (error) {
+            console.error(
+              "PriceInstant image publish error:",
+              safeErrorMessage(error)
+            );
+          }
+
+          if (attempt < 2) {
+            await sleep(3000 * (attempt + 1));
+          }
+        }
+      })()
     );
   } else if (imageRenderer) {
     imageMessageId = await publishImage(
