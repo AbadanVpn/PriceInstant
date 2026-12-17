@@ -2,6 +2,14 @@
   <img src="assets/banner.png" alt="PriceInstant — قیمت لحظه‌ای ارز، طلا، سکه و رمزارز" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/AbadanVpn/PriceInstant">
+    <img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare">
+  </a>
+</p>
+
+> 🚀 **نصب یک‌کلیکه:** روی دکمه بالا کلیک کنید تا مستقیم وارد اکانت Cloudflare خودتان شوید و عملیات نصب PriceInstant برایتان شروع شود؛ در طول نصب، توکن ربات تلگرام و `SEND_SECRET` از شما پرسیده می‌شود.
+
 # 📊 PriceInstant — Telegram Market Price Bot
 
 یک **Cloudflare Worker** سبک و بدون نیاز به سرور برای دریافت قیمت لحظه‌ای **طلا، ارز، سکه و ارزهای دیجیتال** از TGJU و OKX و انتشار خودکار آن در کانال تلگرام.

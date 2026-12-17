@@ -1,0 +1,6 @@
+# Required secrets (the one-click deploy flow asks for these;
+# for local dev copy this file to .dev.vars and fill it in).
+TELEGRAM_BOT_TOKEN=
+SEND_SECRET=
+# Optional: Telegram channel to post to (default @PriceInstant).
+# CHANNEL=@YourChannel

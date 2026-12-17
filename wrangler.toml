@@ -16,6 +16,15 @@ compatibility_date = "2025-06-01"
 type = "CompiledWasm"
 globs = ["**/*.wasm"]
 
+[build]
+command = "npm run build"
+
+# The price image is published by a separate invocation of
+# this same Worker (own CPU budget) through this binding.
+[[services]]
+binding = "SELF"
+service = "priceinstant"
+
 [triggers]
 crons = ["*/5 * * * *"]
 
