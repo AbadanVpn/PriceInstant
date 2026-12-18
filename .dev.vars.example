@@ -2,5 +2,7 @@
 # for local dev copy this file to .dev.vars and fill it in).
 TELEGRAM_BOT_TOKEN=
 SEND_SECRET=
-# Optional: Telegram channel to post to (default @PriceInstant).
-# CHANNEL=@YourChannel
+# Required for the one-click deploy: your own Telegram channel.
+# Replace @YourChannel with your channel username; the bot must be
+# an admin of that channel with permission to post messages.
+CHANNEL=@YourChannel

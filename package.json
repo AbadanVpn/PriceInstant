@@ -13,5 +13,18 @@
   "devDependencies": {
     "esbuild": "^0.24.0",
     "wrangler": "^4.0.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "TELEGRAM_BOT_TOKEN": {
+        "description": "توکن ربات تلگرام شما از @BotFather. ربات باید ادمین کانال شما باشد و اجازه ارسال پیام داشته باشد."
+      },
+      "SEND_SECRET": {
+        "description": "یک رشته تصادفی و طولانی برای محافظت از ارسال دستی (/send). خودتان بسازید و جایی امن نگه دارید."
+      },
+      "CHANNEL": {
+        "description": "نام کاربری کانال تلگرام خودتان، مثلاً @YourChannel — حتماً @YourChannel پیش‌فرض را با کانال خودتان عوض کنید."
+      }
+    }
   }
 }
