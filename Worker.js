@@ -85,9 +85,9 @@ const SECTIONS = [
     title: "💵 <b>ارز (فردایی)</b>",
     source: "forward",
     items: [
-      ["دلار فردایی تهران", "FWD_BUY", "forward-buy"],
-      ["دلار فردایی تهران", "FWD_SELL", "forward-sell"],
-      ["دلار فردایی تهران", "FWD_TRADE", "forward-trade"],
+      ["🇺🇸 دلار فردایی تهران", "FWD_BUY", "forward-buy"],
+      ["🇺🇸 دلار فردایی تهران", "FWD_SELL", "forward-sell"],
+      ["🇺🇸 دلار فردایی تهران", "FWD_TRADE", "forward-trade"],
     ],
   },
   {
@@ -793,6 +793,37 @@ async function fetchForwardDollar() {
   if (!items.length) {
     return null;
   }
+  // Change vs the first forward trade seen today (Tehran),
+  // kept in the Cache API so it survives between cron runs.
+  try {
+    const trade = items.find((i) => i.symbol === "FWD_TRADE");
+    if (trade && typeof caches !== "undefined") {
+      const day = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Tehran",
+      }).format(new Date());
+      const key = new Request(
+        `https://priceinstant.invalid/forward-baseline/${day}`
+      );
+      const cache = caches.default;
+      const hit = await cache.match(key);
+      let baseline = hit ? Number(await hit.text()) : NaN;
+      if (!Number.isFinite(baseline) || baseline <= 0) {
+        baseline = trade.price;
+        await cache.put(
+          key,
+          new Response(String(baseline), {
+            headers: { "Cache-Control": "public, max-age=172800" },
+          })
+        );
+      }
+      const pct = ((trade.price - baseline) / baseline) * 100;
+      for (const item of items) {
+        item.change_percent = pct;
+      }
+    }
+  } catch {
+    // Baseline is best-effort; prices still publish.
+  }
   return {
     items,
     meta: { stale, updated_at: newest || null, sources: quotes.length },
@@ -1161,24 +1192,17 @@ function buildMessage(data, channel) {
     itemCount += sectionLines.length;
 
     if (itemCount > sectionLines.length) {
-      lines.push("");
       lines.push("━━━━━━━━━━━━━━━━");
     }
 
-    lines.push("");
     lines.push(section.title);
-    lines.push("");
     lines.push(...sectionLines);
   }
 
-  lines.push("");
   lines.push("━━━━━━━━━━━━━━━━");
-
   lines.push(
     `🕐 <b>آخرین بروزرسانی:</b> ${iranTime()}`
   );
-
-  lines.push("");
 
   const handle = String(channel).replace(/^@/, "");
   lines.push(
@@ -1513,14 +1537,14 @@ function formatItem(title, item, kind) {
           : item.stale
             ? "آخرین معامله"
             : "معامله";
-    return `${title} <b>${formatNumber(price)}</b> ${label}`;
+    return `\u200F${title}: <b>${formatNumber(price)}</b> تومان ${label} ${change(item)}`.trimEnd();
   }
 
   if (kind === "usd") {
-    return `${title}: <b>$${formatUSD(price)}</b> ${change(item)}`.trimEnd();
+    return `\u200F${title}: <b>$${formatUSD(price)}</b> ${change(item)}`.trimEnd();
   }
 
-  return `${title}: <b>${formatNumber(price)}</b> تومان ${change(item)}`.trimEnd();
+  return `\u200F${title}: <b>${formatNumber(price)}</b> تومان ${change(item)}`.trimEnd();
 }
 
 
@@ -1561,15 +1585,18 @@ function change(item) {
     return "";
   }
 
+  const fa = (n) =>
+    n
+      .toFixed(2)
+      .replace(".", "٫")
+      .replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
   if (value > 0) {
-    return `🟢 +${value.toFixed(2)}%`;
+    return `🟢 \u200F+${fa(value)}٪`;
   }
-
   if (value < 0) {
-    return `🔴 ${value.toFixed(2)}%`;
+    return `🔴 \u200F-${fa(Math.abs(value))}٪`;
   }
-
-  return "⚪️ 0.00%";
+  return "⚪️ \u200F۰٫۰۰٪";
 }
 
 

@@ -161,32 +161,29 @@ test("/send publishes in the requested template format", async () => {
   const text = telegramBody.text;
   const lines = text.split("\n");
 
-  // Exact layout: title, separator, blank, section, blank, items.
+  // Compact layout: title, separator, section, items.
   assert.equal(lines[0], "📊 <b>قیمت لحظه‌ای بازار</b>");
   assert.equal(lines[1], "━━━━━━━━━━━━━━━━");
-  assert.equal(lines[2], "");
-  assert.equal(lines[3], "💵 <b>ارز (سایت)</b>");
-  assert.equal(lines[4], "");
+  assert.equal(lines[2], "💵 <b>ارز (سایت)</b>");
   assert.match(
-    lines[5],
-    /🇺🇸 دلار: <b>۲۶۳٬۹۰۰<\/b> تومان 🟢 \+2\.40%/
+    lines[3],
+    /🇺🇸 دلار: <b>۲۶۳٬۹۰۰<\/b> تومان 🟢 .*\+۲٫۴۰٪/
   );
-  assert.match(text, /🇮🇶 دینار عراق: <b>۱۷۲<\/b> تومان 🔴 -0\.58%/);
+  assert.match(text, /🇮🇶 دینار عراق: <b>۱۷۲<\/b> تومان 🔴 .*-۰٫۵۸٪/);
   assert.match(text, /🥇 طلای آب‌شده: <b>۱۱۲٬۷۵۵٬۰۰۰<\/b> تومان/);
-  assert.match(text, /🌍 انس طلا: <b>\$4,093<\/b> 🔴 -1\.60%/);
-  assert.match(text, /₿ Bitcoin: <b>\$81,601<\/b> 🔴 -1\.80%/);
+  assert.match(text, /🌍 انس طلا: <b>\$4,093<\/b> 🔴 .*-۱٫۶۰٪/);
+  assert.match(text, /₿ Bitcoin: <b>\$81,601<\/b> 🔴 .*-۱٫۸۰٪/);
   assert.match(text, /🟡 BNB: <b>\$728\.8<\/b>/);
   assert.match(text, /🟣 Solana: <b>\$103\.99<\/b>/);
   assert.match(text, /💧 XRP: <b>\$1\.3239<\/b>/);
-  assert.match(text, /🔵 USDC: <b>\$0\.9998<\/b> ⚪️ 0\.00%/);
+  assert.match(text, /🔵 USDC: <b>\$0\.9998<\/b> ⚪️ .*۰٫۰۰٪/);
   assert.match(text, /🐕 Dogecoin: <b>\$0\.0818<\/b>/);
 
-  // Footer: update time, blank line, channel name.
+  // Footer: update time, then channel name.
   assert.match(
-    lines[lines.length - 3],
+    lines[lines.length - 2],
     /^🕐 <b>آخرین بروزرسانی:<\/b> /
   );
-  assert.equal(lines[lines.length - 2], "");
   assert.equal(
     lines[lines.length - 1],
     '📈 <a href="https://t.me/PriceInstant">@PriceInstant</a>'
