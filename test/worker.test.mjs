@@ -165,7 +165,7 @@ test("/send publishes in the requested template format", async () => {
   assert.equal(lines[0], "📊 <b>قیمت لحظه‌ای بازار</b>");
   assert.equal(lines[1], "━━━━━━━━━━━━━━━━");
   assert.equal(lines[2], "");
-  assert.equal(lines[3], "💵 <b>ارز</b>");
+  assert.equal(lines[3], "💵 <b>ارز (سایت)</b>");
   assert.equal(lines[4], "");
   assert.match(
     lines[5],

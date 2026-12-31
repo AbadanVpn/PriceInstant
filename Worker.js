@@ -68,7 +68,7 @@ const CONFIG = {
 
 const SECTIONS = [
   {
-    title: "💵 <b>ارز</b>",
+    title: "💵 <b>ارز (سایت)</b>",
     source: "currency",
     items: [
       ["🇺🇸 دلار", "USD", "toman"],
@@ -79,6 +79,15 @@ const SECTIONS = [
       ["🇹🇷 لیر ترکیه", "TRY", "toman"],
       ["🇨🇳 یوان چین", "CNY", "toman"],
       ["💵 تتر", "USDT_IRT", "toman"],
+    ],
+  },
+  {
+    title: "💵 <b>ارز (فردایی)</b>",
+    source: "forward",
+    items: [
+      ["دلار فردایی تهران", "FWD_BUY", "forward-buy"],
+      ["دلار فردایی تهران", "FWD_SELL", "forward-sell"],
+      ["دلار فردایی تهران", "FWD_TRADE", "forward-trade"],
     ],
   },
   {
@@ -216,6 +225,8 @@ export default {
             ok: true,
             gold: data.gold,
             currency: data.currency,
+            forward: data.forward,
+            forwardMeta: data.forwardMeta,
             cryptocurrency: data.cryptocurrency,
           },
           200,
@@ -562,8 +573,15 @@ const TGJU_CRYPTO = {
 };
 
 async function fetchMarketData() {
-  const [tgju, crypto] = await Promise.all([
+  const [tgju, forward, crypto] = await Promise.all([
     fetchTgju(),
+    fetchForwardDollar().catch((error) => {
+      console.error(
+        "PriceInstant forward dollar error:",
+        safeErrorMessage(error)
+      );
+      return null;
+    }),
     fetchOkxCrypto().catch((error) => {
       console.error(
         "PriceInstant OKX error, falling back to TGJU crypto:",
@@ -586,6 +604,8 @@ async function fetchMarketData() {
 
   return {
     currency,
+    forward: forward?.items || [],
+    forwardMeta: forward?.meta || null,
     gold,
     cryptocurrency:
       crypto || mapTgjuItems(tgju, TGJU_CRYPTO, 1),
@@ -723,6 +743,97 @@ function tgjuItem(current, key, divisor) {
     : null;
 
   return { price, change_percent: changePercent };
+}
+
+
+// Forward (فردایی) dollar from public Telegram channels'
+// web preview. Several channels are read and the median of
+// each side is used, so one stale or wrong channel cannot
+// skew the published price. Failure here never blocks the
+// rest of the message.
+const FORWARD_CHANNELS = ["pi_jt", "do_l4", "dollar_tehran3bze"];
+const FORWARD_STALE_MS = 45 * 60 * 1000;
+
+async function fetchForwardDollar() {
+  const results = await Promise.all(
+    FORWARD_CHANNELS.map((channel) =>
+      fetchForwardChannel(channel).catch(() => null)
+    )
+  );
+  const quotes = results.filter(Boolean);
+  if (quotes.length === 0) {
+    return null;
+  }
+  const median = (values) => {
+    const sorted = values
+      .filter((v) => Number.isFinite(v))
+      .sort((a, b) => a - b);
+    if (!sorted.length) return null;
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2
+      ? sorted[mid]
+      : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+  };
+  const newest = Math.max(...quotes.map((q) => q.time || 0));
+  const stale =
+    !newest ||
+    Date.now() - newest > FORWARD_STALE_MS ||
+    quotes.every((q) => q.closed);
+  const items = [];
+  for (const [symbol, key] of [
+    ["FWD_BUY", "buy"],
+    ["FWD_SELL", "sell"],
+    ["FWD_TRADE", "trade"],
+  ]) {
+    const price = median(quotes.map((q) => q[key]));
+    if (price) {
+      items.push({ symbol, price, stale });
+    }
+  }
+  if (!items.length) {
+    return null;
+  }
+  return {
+    items,
+    meta: { stale, updated_at: newest || null, sources: quotes.length },
+  };
+}
+
+async function fetchForwardChannel(channel) {
+  const response = await fetch(`https://t.me/s/${channel}`, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; PriceInstant-Worker)" },
+  });
+  if (!response.ok) {
+    throw new Error(`Telegram preview ${channel}: ${response.status}`);
+  }
+  const html = await response.text();
+  const blocks = html.split("tgme_widget_message_wrap").slice(1);
+  const quote = { buy: null, sell: null, trade: null, time: 0, closed: false };
+  for (const block of blocks) {
+    const timeMatch = block.match(/datetime="([^"]+)"/);
+    const time = timeMatch ? Date.parse(timeMatch[1]) : 0;
+    const text = block
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&[^;]+;/g, " ")
+      .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+      .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+      .replace(/[‌‍ـ]/g, "");
+    if (/پایان معاملات|آخرین معامله/.test(text) && time >= quote.time) {
+      quote.closed = true;
+    }
+    const pattern =
+      /دلار فردایی تهران[^0-9]{0,12}([0-9][0-9,٬]{4,})[^0-9]{0,12}?(خرید|فروش|معامله)/g;
+    for (const match of text.matchAll(pattern)) {
+      const price = Number(match[1].replace(/[,٬]/g, ""));
+      if (!Number.isFinite(price) || price < 10000) continue;
+      const key =
+        match[2] === "خرید" ? "buy" : match[2] === "فروش" ? "sell" : "trade";
+      quote[key] = price;
+      if (time > quote.time) quote.time = time;
+      if (time >= quote.time) quote.closed = /پایان معاملات/.test(text);
+    }
+  }
+  return quote.buy || quote.sell || quote.trade ? quote : null;
 }
 
 async function fetchTgju() {
@@ -1014,6 +1125,7 @@ function buildMessage(data, channel) {
   const indexed = {
     gold: bySymbol(data.gold),
     currency: bySymbol(data.currency),
+    forward: bySymbol(data.forward || []),
     cryptocurrency: bySymbol(data.cryptocurrency),
   };
 
@@ -1092,6 +1204,7 @@ function buildMessage(data, channel) {
 // text never mixes inside one element.
 const SECTION_ACCENTS = {
   currency: "#34d399",
+  forward: "#38bdf8",
   gold: "#fbbf24",
   cryptocurrency: "#a78bfa",
 };
@@ -1100,6 +1213,7 @@ export function buildPriceImageSvg(data, channel) {
   const indexed = {
     gold: bySymbol(data.gold),
     currency: bySymbol(data.currency),
+    forward: bySymbol(data.forward || []),
     cryptocurrency: bySymbol(data.cryptocurrency),
   };
 
@@ -1226,9 +1340,19 @@ export function buildPriceImageSvg(data, channel) {
         );
       }
 
-      const name = itemTitle
-        .replace(/^[^\p{L}\p{N}]+/u, "")
-        .trim();
+      const forwardLabel = kind.startsWith("forward-")
+        ? kind === "forward-buy"
+          ? " خرید"
+          : kind === "forward-sell"
+            ? " فروش"
+            : item.stale
+              ? " آخرین معامله"
+              : " معامله"
+        : "";
+      const name =
+        itemTitle
+          .replace(/^[^\p{L}\p{N}]+/u, "")
+          .trim() + forwardLabel;
       const isLatin = /^[A-Za-z]/.test(name);
 
       parts.push(
@@ -1252,7 +1376,7 @@ export function buildPriceImageSvg(data, channel) {
         );
       } else {
         parts.push(
-          text(628, baseline, `${formatNumber(price)} تومان`, {
+          text(628, baseline, kind.startsWith("forward-") ? formatNumber(price) : `${formatNumber(price)} تومان`, {
             size: 33,
             weight: "bold",
             fill: "#ffffff",
@@ -1378,6 +1502,18 @@ function formatItem(title, item, kind) {
 
   if (!Number.isFinite(price)) {
     return null;
+  }
+
+  if (kind.startsWith("forward-")) {
+    const label =
+      kind === "forward-buy"
+        ? "خرید"
+        : kind === "forward-sell"
+          ? "فروش"
+          : item.stale
+            ? "آخرین معامله"
+            : "معامله";
+    return `${title} <b>${formatNumber(price)}</b> ${label}`;
   }
 
   if (kind === "usd") {
