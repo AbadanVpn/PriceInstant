@@ -172,11 +172,11 @@ test("/send publishes in the requested template format", async () => {
   assert.match(text, /🇮🇶 دینار عراق: <b>۱۷۲<\/b> تومان 🔴 .*-۰٫۵۸٪/);
   assert.match(text, /🥇 طلای آب‌شده: <b>۱۱۲٬۷۵۵٬۰۰۰<\/b> تومان/);
   assert.match(text, /🌍 انس طلا: <b>\$4,093<\/b> 🔴 .*-۱٫۶۰٪/);
-  assert.match(text, /₿ Bitcoin: <b>\$81,601<\/b> 🔴 .*-۱٫۸۰٪/);
+  assert.match(text, /₿ Bitcoin: <b>\$81,601<\/b> 🔴 -1\.80%/);
   assert.match(text, /🟡 BNB: <b>\$728\.8<\/b>/);
   assert.match(text, /🟣 Solana: <b>\$103\.99<\/b>/);
   assert.match(text, /💧 XRP: <b>\$1\.3239<\/b>/);
-  assert.match(text, /🔵 USDC: <b>\$0\.9998<\/b> ⚪️ .*۰٫۰۰٪/);
+  assert.match(text, /🔵 USDC: <b>\$0\.9998<\/b> ⚪️ 0\.00%/);
   assert.match(text, /🐕 Dogecoin: <b>\$0\.0818<\/b>/);
 
   // Footer: update time, then channel name.

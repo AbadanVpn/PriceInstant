@@ -85,9 +85,9 @@ const SECTIONS = [
     title: "💵 <b>ارز (فردایی)</b>",
     source: "forward",
     items: [
-      ["🇺🇸 دلار فردایی تهران", "FWD_BUY", "forward-buy"],
-      ["🇺🇸 دلار فردایی تهران", "FWD_SELL", "forward-sell"],
-      ["🇺🇸 دلار فردایی تهران", "FWD_TRADE", "forward-trade"],
+      ["🇺🇸 دلار فردایی", "FWD_BUY", "forward-buy"],
+      ["🇺🇸 دلار فردایی", "FWD_SELL", "forward-sell"],
+      ["🇺🇸 دلار فردایی", "FWD_TRADE", "forward-trade"],
     ],
   },
   {
@@ -109,16 +109,16 @@ const SECTIONS = [
     title: "₿ <b>ارزهای دیجیتال</b>",
     source: "cryptocurrency",
     items: [
-      ["₿ Bitcoin", "BTC", "usd"],
-      ["♦️ Ethereum", "ETH", "usd"],
-      ["🟡 BNB", "BNB", "usd"],
-      ["🟣 Solana", "SOL", "usd"],
-      ["💧 XRP", "XRP", "usd"],
-      ["🔵 USDC", "USDC", "usd"],
-      ["🔺 TRON", "TRX", "usd"],
-      ["🐕 Dogecoin", "DOGE", "usd"],
-      ["🔷 Cardano", "ADA", "usd"],
-      ["🔗 Chainlink", "LINK", "usd"],
+      ["₿ Bitcoin", "BTC", "crypto"],
+      ["♦️ Ethereum", "ETH", "crypto"],
+      ["🟡 BNB", "BNB", "crypto"],
+      ["🟣 Solana", "SOL", "crypto"],
+      ["💧 XRP", "XRP", "crypto"],
+      ["🔵 USDC", "USDC", "crypto"],
+      ["🔺 TRON", "TRX", "crypto"],
+      ["🐕 Dogecoin", "DOGE", "crypto"],
+      ["🔷 Cardano", "ADA", "crypto"],
+      ["🔗 Chainlink", "LINK", "crypto"],
     ],
   },
 ];
@@ -1389,7 +1389,7 @@ export function buildPriceImageSvg(data, channel) {
         })
       );
 
-      if (kind === "usd") {
+      if (kind === "usd" || kind === "crypto") {
         parts.push(
           text(628, baseline, `$${formatUSD(price)}`, {
             size: 33,
@@ -1537,7 +1537,11 @@ function formatItem(title, item, kind) {
           : item.stale
             ? "آخرین معامله"
             : "معامله";
-    return `\u200F${title}: <b>${formatNumber(price)}</b> تومان ${label} ${change(item)}`.trimEnd();
+    return `\u200F${title} ${label}: <b>${formatNumber(price)}</b> تومان ${change(item)}`.trimEnd();
+  }
+
+  if (kind === "crypto") {
+    return `${title}: <b>$${formatUSD(price)}</b> ${changeEn(item)}`.trimEnd();
   }
 
   if (kind === "usd") {
@@ -1597,6 +1601,20 @@ function change(item) {
     return `🔴 \u200F-${fa(Math.abs(value))}٪`;
   }
   return "⚪️ \u200F۰٫۰۰٪";
+}
+
+function changeEn(item) {
+  const value = parseNumber(item?.change_percent);
+  if (!Number.isFinite(value)) {
+    return "";
+  }
+  if (value > 0) {
+    return `🟢 +${value.toFixed(2)}%`;
+  }
+  if (value < 0) {
+    return `🔴 ${value.toFixed(2)}%`;
+  }
+  return "⚪️ 0.00%";
 }
 
 
